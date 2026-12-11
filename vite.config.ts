@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 function offline(): Plugin {
   return {
     name: "offline-bundle",
@@ -10,13 +11,29 @@ function offline(): Plugin {
         "./",
         "./index.html",
         "./manifest.webmanifest",
-        "./icon.svg",
+        "./brand/launch.css",
+        "./brand/app-icon.webp",
+        "./brand/publisher.webp",
+        "./brand/icon-192.png",
+        "./brand/icon-512.png",
         ...Object.keys(bundle)
           .filter((f) => f !== "index.html")
           .map((f) => "./" + f),
       ];
       const version = createHash("sha256")
         .update(files.join("|"))
+        .update(
+          files
+            .filter(
+              (f) => f.startsWith("./brand/") || f === "./manifest.webmanifest",
+            )
+            .map((f) =>
+              createHash("sha256")
+                .update(readFileSync("public/" + f.slice(2)))
+                .digest("hex"),
+            )
+            .join("|"),
+        )
         .digest("hex")
         .slice(0, 12);
       this.emitFile({

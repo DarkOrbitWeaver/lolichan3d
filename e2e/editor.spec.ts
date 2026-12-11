@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 async function saved(page: Page) {
   await expect(page.locator(".sr-only")).toHaveText("Saved locally");
+  await expect(page.locator(".brand-launch")).toHaveCount(0);
 }
 async function gallery(page: Page) {
   await page
@@ -418,13 +419,11 @@ test("checkpoint fallback, recovery copy and corruption gate", async ({
     page.getByRole("heading", { name: "Artwork recovery needed" }),
   ).toBeVisible();
   await expect(page.locator(".editor-surface")).toHaveAttribute("inert", "");
-  await page
-    .locator("input[accept='.loli3d']")
-    .setInputFiles({
-      name: "recovery.loli3d",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(older)),
-    });
+  await page.locator("input[accept='.loli3d']").setInputFiles({
+    name: "recovery.loli3d",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(older)),
+  });
   await saved(page);
   await expect(
     page.getByRole("heading", { name: "Artwork recovery needed" }),

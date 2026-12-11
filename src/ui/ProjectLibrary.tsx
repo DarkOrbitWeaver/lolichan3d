@@ -71,7 +71,12 @@ export function ProjectLibrary(p: Props) {
           {screen === "gallery" ? (
             <div class="wordmark">
               <span class="brand-mark">
-                <Icon name="box" size={25} />
+                <img
+                  src="./brand/app-icon.webp"
+                  alt=""
+                  width="38"
+                  height="38"
+                />
               </span>
               <h1>Lolichan3D</h1>
             </div>

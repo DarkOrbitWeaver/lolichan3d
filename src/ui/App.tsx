@@ -1,3 +1,4 @@
+import { LaunchBrand } from "./LaunchBrand";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   fresh,
@@ -1998,11 +1999,15 @@ export function App() {
               ? "Working"
               : "Saving"}
       </span>
-      {(!ready || busy) && (
-        <div class="busy-overlay" role="status">
-          <div class="spinner" />
-          <span>{ready ? "Working…" : "Opening your studio…"}</span>
-        </div>
+      {!ready ? (
+        <LaunchBrand />
+      ) : (
+        busy && (
+          <div class="busy-overlay" role="status">
+            <div class="spinner" />
+            <span>Working…</span>
+          </div>
+        )
       )}
       <input
         ref={modelFile}

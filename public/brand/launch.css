@@ -1,0 +1,8 @@
+/* Shared initial HTML and editor initialization screen. No minimum display duration. */
+.brand-launch{position:fixed;inset:0;z-index:35;display:grid;place-items:center;overflow:hidden;background:#000;color:#f4f4fa;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.brand-launch-center{display:flex;flex-direction:column;align-items:center;gap:12px;max-width:90%;transform:translateY(-8%)}
+.brand-launch-center img{display:block;width:clamp(96px,35vw,144px);height:auto;aspect-ratio:1;border-radius:22%;object-fit:contain}
+.brand-launch-title{font-size:clamp(20px,5.6vw,27px);font-weight:650;letter-spacing:-.65px;line-height:1.2}
+.brand-launch-title em{font-style:normal;color:#acb3fa}
+.brand-launch-publisher{position:absolute;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:clamp(112px,38vw,155px);height:auto;display:block}
+@media(max-height:400px){.brand-launch-center{gap:4px;transform:translateY(-10%)}.brand-launch-center img{width:88px}.brand-launch-title{font-size:20px}.brand-launch-publisher{width:96px;bottom:6px}}
