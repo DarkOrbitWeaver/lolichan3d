@@ -1,3 +1,4 @@
+import { digest } from "./revisions";
 interface NativeFiles {
   postMessage(message: string): void;
   onmessage: ((event: MessageEvent<string>) => void) | null;
@@ -38,7 +39,14 @@ async function nativeExport(bridge: NativeFiles, blob: Blob, name: string) {
     });
   }
   try {
-    await send({ action: "start", name, mime: blob.type, size: blob.size });
+    const sha256 = await digest(new Uint8Array(await blob.arrayBuffer()));
+    await send({
+      action: "start",
+      name,
+      mime: blob.type,
+      size: blob.size,
+      sha256,
+    });
     for (let offset = 0; offset < blob.size; offset += 65536) {
       const bytes = new Uint8Array(
         await blob.slice(offset, offset + 65536).arrayBuffer(),

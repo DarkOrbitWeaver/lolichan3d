@@ -19,3 +19,6 @@ Use lazy modules, bounded resource caches and on-demand render. Do not advertise
 
 ## v0.2.0 checkpoint (2026-12-11)
 Canvas-first UI overhaul, transparent spatial canvases, precision outline shapes, direct transforms, separate local project library/migration, custom color picker, focus mode and native APK build/install are complete for the verified browser/compilation scope. See MOBILE_UX.md and DEVELOPMENT_HANDOFF.md for evidence and outstanding real-device checks. Remaining high-priority work: individual stroke selection/transforms, reference image planes, camera bookmarks/animation, seam-aware paint, sparse caches, sculpting, advanced geometry/layers and physical accessibility/usability testing. Existing Android tools must be retained for development.
+
+## v0.3.0 checkpoint
+Implemented native durable snapshot/revision recovery, web v4 transactions, recoverable freehand drafts, compact workspace/profiles, gallery and recovery copies. Prioritize remaining data safety gates and creative-engine expansion in DEVELOPMENT_HANDOFF.md and RELIABILITY.md. Do not equate isolated native store tests with complete physical-device interaction or release qualification.

@@ -1,7 +1,6 @@
 package com.darkorbitweaver.lolichan3d;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -24,6 +23,7 @@ public final class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> chooser;
     private ExportBridge exports;
+    private ProjectStore projects;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -41,6 +41,7 @@ public final class MainActivity extends Activity {
         });
         setContentView(root);
         exports = new ExportBridge(this);
+        projects = new ProjectStore(this);
         createWebView();
     }
 
@@ -70,6 +71,7 @@ public final class MainActivity extends Activity {
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 cancelChooser();
                 exports.cancel();
+                projects.cancel();
                 root.removeView(view);
                 view.destroy();
                 createWebView();
@@ -94,11 +96,10 @@ public final class MainActivity extends Activity {
                 (view, message, origin, mainFrame, reply) -> {
                     if (mainFrame && ORIGIN.equals(origin.toString())) exports.receive(message.getData(), reply);
                 });
-        } else {
-            // The editor can still import and autosave. External export needs a current System WebView.
-            new AlertDialog.Builder(this).setTitle("WebView update recommended")
-                .setMessage("Update Android System WebView to enable exporting artwork to files.")
-                .setPositiveButton("OK", null).show();
+            WebViewCompat.addWebMessageListener(web, "AndroidProjects", Collections.singleton(ORIGIN),
+                (view, message, origin, mainFrame, reply) -> {
+                    if (mainFrame && ORIGIN.equals(origin.toString())) projects.receive(message.getData(), reply);
+                });
         }
         root.addView(web, new FrameLayout.LayoutParams(-1,-1));
         web.loadUrl(ENTRY);
@@ -130,6 +131,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         cancelChooser();
         if (exports != null) exports.cancel();
+        if (projects != null) projects.close();
         if (web != null) { root.removeView(web); web.destroy(); web = null; }
         super.onDestroy();
     }

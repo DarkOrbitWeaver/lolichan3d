@@ -19,6 +19,11 @@ import {
   listWorkspaces,
   saveThumbnail,
   readWorkspace,
+  listVersions,
+  readVersion,
+  journalStroke,
+  clearStrokeDraft,
+  recoverStrokeDraft,
   type WorkspaceInfo,
   type Workspace,
 } from "../core/library";
@@ -30,6 +35,7 @@ import {
   type InputState,
   type Guide,
   type TransformTool,
+  type Orientation,
 } from "../engine/viewport";
 import { importModel, exportGLB } from "../engine/interchange";
 import { Icon, type IconName } from "./Icon";
@@ -47,13 +53,14 @@ type Panel =
   | "view"
   | "inside"
   | "access"
-  | "canvas";
+  | "canvas"
+  | "shapes"
+  | "profile";
 const modeItems: { mode: Mode; icon: IconName; label: string }[] = [
   { mode: "sketch", icon: "sketch", label: "Sketch" },
   { mode: "draw", icon: "paint", label: "Paint" },
   { mode: "view", icon: "orbit", label: "View" },
-  { mode: "shape", icon: "box", label: "Shape" },
-  { mode: "inside", icon: "inside", label: "Inside" },
+  { mode: "shape", icon: "box", label: "Model" },
 ];
 const shapes: { shape: Shape; icon: IconName; name: string }[] = [
   { shape: "sphere", icon: "sphere", name: "Sphere" },
@@ -81,6 +88,8 @@ const titles: Record<Panel, string> = {
   inside: "Interior",
   access: "Workspace preferences",
   canvas: "Drawing canvas",
+  shapes: "Drawing tools",
+  profile: "Workspace profile",
 };
 const safeName = (name: string) =>
   name
@@ -89,6 +98,9 @@ const safeName = (name: string) =>
     .slice(0, 90) || "artwork";
 interface Preferences {
   assist: boolean;
+  profile?: "standard" | "assisted" | "precision";
+  pinNav?: boolean;
+  lowerTools?: boolean;
   left: boolean;
   paper: boolean;
   grid: boolean;
@@ -148,12 +160,36 @@ export function App() {
   const [pan, setPan] = useState(false),
     [cut, setCut] = useState(false),
     [cutX, setCutX] = useState(0);
+  const [orientation, setOrientation] = useState<Orientation>([
+    [19, 0],
+    [0, -19],
+    [0, 0],
+  ]);
   const [guide, setGuide] = useState<Guide | null>(null);
   const [ready, setReady] = useState(false),
     [busy, setBusy] = useState(false),
     [saved, setSaved] = useState(false);
   const [toast, setToast] = useState(""),
     [error, setError] = useState("");
+  const [storageError, setStorageError] = useState(false),
+    [recoveryBlocked, setRecoveryBlocked] = useState(false);
+  const profile = prefs.profile ?? (prefs.assist ? "assisted" : "standard");
+  const previousMode = useRef<Mode>("sketch");
+  const [draftActive, setDraftActive] = useState(false),
+    [recoveredDraft, setRecoveredDraft] = useState<Project | null>(null);
+  const draftPending = useRef<{
+      w: Workspace;
+      object: string;
+      layer: string;
+      dabs: Dab[];
+    } | null>(null),
+    draftWriting = useRef(false);
+  const galleryBack = useRef<(() => boolean) | null>(null);
+  const eraserSize = useRef(14),
+    penSize = useRef(5);
+  const activeLayers = useRef(new Map<string, string>());
+  const [focusTools, setFocusTools] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null),
     revision = useRef(0);
   const canvas = useRef<HTMLCanvasElement>(null),
@@ -169,7 +205,8 @@ export function App() {
     brush,
     pan,
     clip: null,
-    assist: prefs.assist,
+    assist: profile !== "standard",
+    precision: profile === "precision",
     paper: prefs.paper,
     grid: prefs.grid,
     eco: prefs.eco,
@@ -179,10 +216,17 @@ export function App() {
     mode,
     selected,
     layer: activeLayer,
-    brush,
+    brush: {
+      ...brush,
+      smoothing:
+        profile === "assisted"
+          ? Math.max(0.65, brush.smoothing)
+          : brush.smoothing,
+    },
     pan,
     clip: mode === "inside" && cut ? (object?.position[0] ?? 0) + cutX : null,
-    assist: prefs.assist,
+    assist: profile !== "standard",
+    precision: profile === "precision",
     paper: prefs.paper,
     grid: prefs.grid,
     eco: prefs.eco,
@@ -207,15 +251,54 @@ export function App() {
     setSaved(false);
     return saveWorkspace({ id: workspace.current, project: p })
       .then(() => {
-        if (rev === revision.current) setSaved(true);
+        if (rev === revision.current) {
+          setSaved(true);
+          setStorageError(false);
+        }
       })
       .catch((e) => {
         if (rev === revision.current) {
           setSaved(false);
-          notify("Local save failed. Export an editable backup.");
+          setStorageError(true);
         }
         throw e;
       });
+  }
+  function journal(object: string, layer: string, dabs: Dab[]) {
+    setDraftActive(true);
+    draftPending.current = {
+      w: { id: workspace.current, project: history.current },
+      object,
+      layer,
+      dabs,
+    };
+    if (draftWriting.current) return;
+    draftWriting.current = true;
+    void (async () => {
+      try {
+        while (draftPending.current) {
+          const next = draftPending.current;
+          draftPending.current = null;
+          await journalStroke(next.w, next.object, next.layer, next.dabs);
+        }
+      } catch {
+        notify(
+          "Live stroke recovery unavailable. Completed edits will still be saved.",
+        );
+      } finally {
+        draftWriting.current = false;
+      }
+    })();
+  }
+  function endDraft(committed: boolean) {
+    draftPending.current = null;
+    setDraftActive(false);
+    if (!committed) {
+      void clearStrokeDraft(workspace.current).catch(() => {
+        setStorageError(true);
+        setSaved(false);
+      });
+    }
   }
   function saveLater(p: Project) {
     void persist(p).catch(() => {});
@@ -223,7 +306,12 @@ export function App() {
   function choose(o: Model) {
     view.current?.cancelGuide();
     setSelected(o.id);
-    setLayer(o.layers[0]?.id ?? "");
+    const remembered = activeLayers.current.get(o.id);
+    setLayer(
+      o.layers.some((l) => l.id === remembered)
+        ? remembered!
+        : (o.layers[0]?.id ?? ""),
+    );
     if (input.current.mode === "sketch" && o.shape !== "sketch")
       setMode("draw");
     else if (
@@ -234,7 +322,13 @@ export function App() {
   }
   function display(p: Project) {
     setProject(p);
-    view.current?.sync(p);
+    try {
+      view.current?.sync(p);
+    } catch {
+      setError(
+        "Graphics could not display this artwork. Your document is still available for backup.",
+      );
+    }
     const o =
       p.objects.find((o) => o.id === input.current.selected) ?? p.objects[0];
     if (o) {
@@ -250,8 +344,8 @@ export function App() {
     try {
       validate(p);
       history.commit(p);
-      display(p);
       saveLater(p);
+      display(p);
       return true;
     } catch (e) {
       notify(String(e));
@@ -321,6 +415,9 @@ export function App() {
         },
         notify,
         setGuide,
+        journal,
+        endDraft,
+        setOrientation,
         (oid, values) => updateObject(oid, (o) => ({ ...o, ...values })),
       );
       view.current = v;
@@ -336,11 +433,26 @@ export function App() {
   useEffect(() => {
     let mounted = true;
     restoreWorkspace()
-      .then((w) => {
+      .then(async (w) => {
         if (!mounted) return;
         if (w) {
           applyWorkspace(w);
           setSaved(true);
+          try {
+            const draft = await recoverStrokeDraft(w);
+            if (mounted && draft) setRecoveredDraft(draft);
+          } catch {
+            if (mounted)
+              notify(
+                "An interrupted stroke could not be recovered. Saved artwork is intact.",
+              );
+          }
+          if (w.recovered)
+            notify("Recovered an earlier verified save. Check your artwork.");
+          if (w.migrationWarning)
+            notify(
+              "Some older projects could not be copied to native storage. Their original files are retained; retry after reopening.",
+            );
         } else {
           const p = freshSketch(
             (canvas.current?.clientWidth ?? 1) /
@@ -353,10 +465,7 @@ export function App() {
         }
       })
       .catch(() => {
-        if (mounted)
-          notify(
-            "Could not recover local projects. Export backups before closing.",
-          );
+        if (mounted) setRecoveryBlocked(true);
       })
       .finally(() => {
         if (mounted) setReady(true);
@@ -366,6 +475,20 @@ export function App() {
       if (timer.current) clearTimeout(timer.current);
     };
   }, []);
+  useEffect(() => {
+    const flush = () => {
+      if (document.visibilityState === "hidden") view.current?.flushDraft(true);
+    };
+    document.addEventListener("visibilitychange", flush);
+    return () => document.removeEventListener("visibilitychange", flush);
+  }, []);
+  useEffect(() => {
+    if (selected && activeLayer)
+      activeLayers.current.set(selected, activeLayer);
+  }, [selected, activeLayer]);
+  useEffect(() => {
+    setExpanded(false);
+  }, [panel]);
   useEffect(() => {
     view.current?.invalidate();
   }, [mode, cut, cutX, prefs, selected, project]);
@@ -377,8 +500,9 @@ export function App() {
   }, [mode, selected, activeLayer, brush.tool, panel, focus]);
   useEffect(() => {
     const back = () => {
-      if (busy) return true;
-      if (gallery) return false;
+      if (busy || recoveryBlocked || storageError || recoveredDraft)
+        return true;
+      if (gallery) return galleryBack.current?.() ?? false;
       if (focus) {
         setFocus(false);
         return true;
@@ -393,8 +517,9 @@ export function App() {
     window.LolichanBack = back;
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (gallery) setGallery(false);
-        else back();
+        if (gallery) {
+          if (!galleryBack.current?.()) setGallery(false);
+        } else back();
       }
     };
     window.addEventListener("keydown", key);
@@ -402,14 +527,22 @@ export function App() {
       window.removeEventListener("keydown", key);
       delete window.LolichanBack;
     };
-  }, [gallery, focus, panel, busy]);
+  }, [
+    gallery,
+    focus,
+    panel,
+    busy,
+    recoveryBlocked,
+    storageError,
+    recoveredDraft,
+  ]);
   async function openGallery() {
     view.current?.cancelInteraction();
     setPanel(null);
     setGallery(true);
     try {
       const thumb = view.current?.thumbnail();
-      if (thumb) await saveThumbnail(workspace.current, thumb);
+      if (thumb) await saveThumbnail(workspace.current, thumb).catch(() => {});
       setItems(await listWorkspaces());
     } catch (e) {
       notify("Project library unavailable. " + String(e));
@@ -452,25 +585,57 @@ export function App() {
       notify(String(e));
     }
   }
+  async function restoreVersion(number: number) {
+    try {
+      const p = await readVersion(workspace.current, number);
+      await switchWorkspace({
+        id: id(),
+        project: { ...p, name: p.name + " · recovered copy" },
+      });
+    } catch {
+      notify(
+        "That revision could not be recovered. Existing artwork is unchanged.",
+      );
+    }
+  }
+  function duplicateProject() {
+    void switchWorkspace({
+      id: id(),
+      project: { ...history.current, name: history.current.name + " copy" },
+    });
+  }
   function undo() {
     if (!history.canUndo) return;
     view.current?.cancelInteraction();
     const p = history.undo();
-    display(p);
     saveLater(p);
+    display(p);
   }
   function redo() {
     if (!history.canRedo) return;
     view.current?.cancelInteraction();
     const p = history.redo();
-    display(p);
     saveLater(p);
+    display(p);
   }
   function togglePanel(p: Panel) {
     setPanel((old) => (old === p ? null : p));
   }
   function tool(t: DrawingTool) {
-    setBrush((b) => ({ ...b, tool: t }));
+    if (brush.tool === t) {
+      togglePanel("brush");
+      return;
+    }
+    setBrush((b) => {
+      if (b.tool === "erase") eraserSize.current = b.size;
+      else penSize.current = b.size;
+      return {
+        ...b,
+        tool: t,
+        size: t === "erase" ? eraserSize.current : penSize.current,
+      };
+    });
+    setPanel(null);
   }
   function addCanvas(depth = 0.75) {
     const p = history.current;
@@ -493,6 +658,11 @@ export function App() {
   function changeMode(m: Mode) {
     view.current?.cancelInteraction();
     setPanel(null);
+    if (m === "view" && mode === "view") {
+      setMode(previousMode.current);
+      return;
+    }
+    if (m === "view") previousMode.current = mode;
     setMode(m);
     if (m === "shape") setTransformTool("select");
     if (m === "sketch") {
@@ -502,7 +672,7 @@ export function App() {
         ) ??
         history.current.objects.find((o) => o.shape === "sketch" && o.visible);
       if (o) {
-        choose(o);
+        if (o.id !== selected) choose(o);
         setMode(m);
       } else addCanvas(0);
     }
@@ -513,7 +683,7 @@ export function App() {
         ) ??
         history.current.objects.find((o) => o.shape !== "sketch" && o.visible);
       if (o) {
-        choose(o);
+        if (o.id !== selected) choose(o);
         setMode(m);
       } else {
         setMode("shape");
@@ -621,12 +791,13 @@ export function App() {
     try {
       if (file.size > 40 * 1024 * 1024) throw Error("Backup exceeds 40 MB.");
       const p = validate(JSON.parse(await file.text()));
-      await persist(history.current);
+      if (!recoveryBlocked) await persist(history.current);
       const w = { id: id(), project: p };
       await saveWorkspace(w);
       applyWorkspace(w);
       setSaved(true);
       setGallery(false);
+      setRecoveryBlocked(false);
       notify("Backup opened as a new project.");
     } catch (e) {
       notify(String(e));
@@ -683,29 +854,17 @@ export function App() {
     />
   );
   const drawing = mode === "sketch" || mode === "draw" || mode === "inside";
-  const modeLabel = modeItems.find((m) => m.mode === mode)?.label ?? "Sketch";
-  const hint =
-    mode === "view"
-      ? pan
-        ? "Drag to move the view"
-        : "Drag to orbit · pinch to zoom"
-      : mode === "shape"
-        ? transformTool === "select"
-          ? "Select or add an object"
-          : "Drag to " + transformTool + " the selection"
-        : drawing &&
-            (brush.tool === "line" ||
-              brush.tool === "rectangle" ||
-              brush.tool === "ellipse")
-          ? "Tap two points or drag"
-          : mode === "sketch"
-            ? "Draw freely on your canvas"
-            : "Draw on the selected surface";
+  const modeLabel = modeItems.find((m) => m.mode === mode)?.label ?? "Paint";
   return (
     <main
       class={
         "studio " +
-        (prefs.assist ? "assisted " : "") +
+        (profile === "assisted"
+          ? "assisted "
+          : profile === "precision"
+            ? "precision "
+            : "") +
+        (prefs.lowerTools !== false ? "lower-tools " : "") +
         (prefs.left ? "left-rail " : "right-rail ") +
         (focus ? "focus-mode " : "") +
         (prefs.paper ? "paper" : "slate")
@@ -713,11 +872,14 @@ export function App() {
     >
       <div
         class="editor-surface"
-        inert={gallery}
-        aria-hidden={gallery ? "true" : undefined}
+        inert={gallery || recoveryBlocked || !!recoveredDraft}
+        aria-hidden={
+          gallery || recoveryBlocked || recoveredDraft ? "true" : undefined
+        }
       >
         <div class="artwork">
           <canvas ref={canvas} aria-label="Interactive 3D artwork viewport" />
+          <div class="precision-cursor" aria-hidden="true" />
           {guide && (
             <svg class="draw-guide" aria-hidden="true">
               {guide.tool === "rectangle" ? (
@@ -761,10 +923,24 @@ export function App() {
             <button class="project-title" onClick={() => void openGallery()}>
               <strong>{project.name || "Untitled"}</strong>
               <span
-                aria-label={saved ? "Saved on this device" : "Saving"}
-                title={saved ? "Saved on this device" : "Saving"}
+                aria-label={
+                  storageError
+                    ? "Save failed"
+                    : saved
+                      ? "Saved on this device"
+                      : "Saving"
+                }
+                title={
+                  storageError
+                    ? "Save failed"
+                    : saved
+                      ? "Saved on this device"
+                      : "Saving"
+                }
               >
-                {saved ? (
+                {storageError ? (
+                  <Icon name="warning" size={14} />
+                ) : saved && !draftActive ? (
                   <Icon name="check" size={12} />
                 ) : (
                   <span class="save-dot" />
@@ -785,24 +961,83 @@ export function App() {
           <div class="focus-top glass">
             {icon("undo", "Undo", undo, false, !history.canUndo)}
             {icon("redo", "Redo", redo, false, !history.canRedo)}
-            {icon("exitFocus", "Exit focus mode", () => setFocus(false))}
+            {icon(
+              "brush",
+              "Focus tools",
+              () => setFocusTools((v) => !v),
+              focusTools,
+            )}
+            {icon("exitFocus", "Exit focus mode", () => {
+              setFocus(false);
+              setFocusTools(false);
+              setPanel(null);
+            })}
           </div>
         ) : (
           <>
-            <div class="scene-tag">
-              <span class="mode-dot" />
-              <span>{modeLabel}</span>
-              {object && (
-                <>
-                  <span class="tag-divider" />
-                  <span class="tag-object">{object.name}</span>
-                </>
-              )}
-            </div>
+            {mode === "shape" && object && (
+              <div class="scene-tag">
+                <span class="mode-dot" />
+                <span>{modeLabel}</span>
+                {object && (
+                  <>
+                    <span class="tag-divider" />
+                    <span class="tag-object">{object.name}</span>
+                  </>
+                )}
+              </div>
+            )}
+            <button
+              class="orientation"
+              aria-label="Standard views"
+              title="Standard views"
+              onClick={() => togglePanel("view")}
+            >
+              <svg viewBox="0 0 56 56" aria-hidden="true">
+                {orientation.map(([x, y], i) => (
+                  <g
+                    key={i}
+                    stroke={["#bf6868", "#6b9b80", "#6b8ebd"][i]}
+                    fill="none"
+                    strokeWidth="1.8"
+                  >
+                    <line x1="28" y1="28" x2={28 + x} y2={28 + y} />
+                    <circle
+                      cx={28 + x}
+                      cy={28 + y}
+                      r="2.5"
+                      fill={["#bf6868", "#6b9b80", "#6b8ebd"][i]}
+                    />
+                    <text
+                      x={Math.max(
+                        7,
+                        Math.min(
+                          49,
+                          28 + x * 1.08 + (Math.hypot(x, y) < 4 ? 8 : 0),
+                        ),
+                      )}
+                      y={Math.max(
+                        9,
+                        Math.min(
+                          48,
+                          31 + y * 1.08 + (Math.hypot(x, y) < 4 ? 7 : 0),
+                        ),
+                      )}
+                      fill={["#a25353", "#4d7960", "#5275a9"][i]}
+                      stroke="none"
+                      fontSize="8"
+                      textAnchor="middle"
+                    >
+                      {["X", "Y", "Z"][i]}
+                    </text>
+                  </g>
+                ))}
+              </svg>
+            </button>
             <div class="tool-rail glass" aria-label="Contextual tools">
               {drawing && (
                 <>
-                  {tools.map((t) => (
+                  {tools.slice(0, 3).map((t) => (
                     <IconButton
                       key={t.tool}
                       icon={t.icon}
@@ -811,6 +1046,18 @@ export function App() {
                       active={brush.tool === t.tool}
                     />
                   ))}
+                  {icon(
+                    brush.tool === "rectangle"
+                      ? "rectangle"
+                      : brush.tool === "ellipse"
+                        ? "ellipse"
+                        : "objects",
+                    "More drawing tools",
+                    () => togglePanel("shapes"),
+                    panel === "shapes" ||
+                      brush.tool === "rectangle" ||
+                      brush.tool === "ellipse",
+                  )}
                   <div class="rail-divider" />
                   <button
                     class="ink-button"
@@ -828,11 +1075,15 @@ export function App() {
                       () => togglePanel("canvas"),
                       panel === "canvas",
                     )}
-                  {mode === "inside" &&
+                  {(mode === "inside" || mode === "draw") &&
+                    object?.shape !== "sketch" &&
                     icon(
                       "inside",
                       "Cutaway settings",
-                      () => togglePanel("inside"),
+                      () => {
+                        if (mode !== "inside") setMode("inside");
+                        togglePanel("inside");
+                      },
                       panel === "inside",
                     )}
                 </>
@@ -910,26 +1161,34 @@ export function App() {
                     panel === "transform",
                     !object,
                   )}
-                  {icon("copy", "Duplicate object", duplicate, false, !object)}
-                  {icon("trash", "Delete object", deleteObject, false, !object)}
                 </>
               )}
             </div>
             <div class="view-rail glass">
-              {icon("plus", "Zoom in", () => view.current?.zoom(0.84))}
-              {icon("minus", "Zoom out", () => view.current?.zoom(1.19))}
-              {icon(
-                "target",
-                "Center selection",
-                () => view.current?.focus(selected),
-                false,
-                !object,
+              {(profile === "assisted" || prefs.pinNav || mode === "view") && (
+                <>
+                  {icon("plus", "Zoom in", () => view.current?.zoom(0.84))}
+                  {icon("minus", "Zoom out", () => view.current?.zoom(1.19))}
+                  {icon(
+                    "target",
+                    "Center selection",
+                    () => view.current?.focus(selected),
+                    false,
+                    !object,
+                  )}
+                  {object?.shape === "sketch" &&
+                    icon("plane", "Face canvas", () =>
+                      view.current?.faceCanvas(selected),
+                    )}
+                  <div class="rail-divider" />
+                </>
               )}
-              {object?.shape === "sketch" &&
-                icon("plane", "Face canvas", () =>
-                  view.current?.faceCanvas(selected),
-                )}
-              <div class="rail-divider" />
+              {icon(
+                "orbit",
+                "Navigation",
+                () => changeMode("view"),
+                mode === "view",
+              )}
               {icon(
                 "layers",
                 "Layers",
@@ -943,14 +1202,20 @@ export function App() {
                 panel === "objects",
               )}
             </div>
-            <div class="context-hint">{hint}</div>
             <nav class="mode-dock glass" aria-label="Editing modes">
               {modeItems.map((m) => (
                 <button
                   key={m.mode}
-                  class={"mode-button " + (mode === m.mode ? "active" : "")}
+                  class={
+                    "mode-button " +
+                    (mode === m.mode || (m.mode === "draw" && mode === "inside")
+                      ? "active"
+                      : "")
+                  }
                   aria-label={m.label}
-                  aria-pressed={mode === m.mode}
+                  aria-pressed={
+                    mode === m.mode || (m.mode === "draw" && mode === "inside")
+                  }
                   onClick={() => changeMode(m.mode)}
                 >
                   <Icon name={m.icon} size={22} />
@@ -958,30 +1223,125 @@ export function App() {
                 </button>
               ))}
               <div class="dock-divider" />
-              {icon(
-                "settings",
-                "Workspace preferences",
-                () => togglePanel("access"),
-                panel === "access",
-              )}
+              <button
+                class={
+                  "mode-button profile-button " +
+                  (panel === "profile" ? "active" : "")
+                }
+                aria-label="Workspace profile"
+                onClick={() => togglePanel("profile")}
+              >
+                <Icon name="target" size={21} />
+                <span>
+                  {profile === "standard"
+                    ? "Standard"
+                    : profile === "assisted"
+                      ? "Assist"
+                      : "Precision"}
+                </span>
+              </button>
             </nav>
           </>
         )}
-        {panel && !focus && !gallery && (
-          <aside class="inspector" aria-label={titles[panel]}>
+        {focus && focusTools && drawing && (
+          <div class="focus-palette glass">
+            {icon(
+              "brush",
+              "Brush",
+              () => tool("brush"),
+              brush.tool === "brush",
+            )}
+            {icon(
+              "erase",
+              "Eraser",
+              () => tool("erase"),
+              brush.tool === "erase",
+            )}
+            {icon(
+              "line",
+              "Straight line",
+              () => tool("line"),
+              brush.tool === "line",
+            )}
+            {icon("paint", "Brush settings", () => togglePanel("brush"))}
+          </div>
+        )}
+        {panel && (!focus || focusTools) && !gallery && (
+          <button
+            class="inspector-dismiss"
+            aria-label="Dismiss inspector"
+            onClick={() => setPanel(null)}
+          />
+        )}
+        {panel && (!focus || focusTools) && !gallery && (
+          <aside
+            class={"inspector " + (expanded ? "expanded" : "")}
+            aria-label={titles[panel]}
+          >
             <div class="sheet-handle" />
             <div class="inspector-header">
               <div>
-                <div class="section-kicker">EDIT</div>
                 <h2>{titles[panel]}</h2>
               </div>
-              <IconButton
-                icon="close"
-                label="Close panel"
-                onClick={() => setPanel(null)}
-              />
+              <div class="sheet-actions">
+                <IconButton
+                  icon={expanded ? "down" : "up"}
+                  label={expanded ? "Collapse panel" : "Expand panel"}
+                  onClick={() => setExpanded((v) => !v)}
+                />
+                <IconButton
+                  icon="close"
+                  label="Close panel"
+                  onClick={() => setPanel(null)}
+                />
+              </div>
             </div>
             <div class="inspector-body">
+              {panel === "profile" && (
+                <>
+                  <div
+                    class="profile-switch"
+                    role="group"
+                    aria-label="Choose workspace profile"
+                  >
+                    {(["standard", "assisted", "precision"] as const).map(
+                      (p) => (
+                        <button
+                          key={p}
+                          aria-pressed={profile === p}
+                          class={profile === p ? "active" : ""}
+                          onClick={() => {
+                            pref({ profile: p, assist: p === "assisted" });
+                            setPanel(null);
+                          }}
+                        >
+                          {p[0].toUpperCase() + p.slice(1)}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                  <Action icon="settings" onClick={() => setPanel("access")}>
+                    Workspace preferences
+                  </Action>
+                </>
+              )}
+              {panel === "shapes" && (
+                <div class="shape-grid">
+                  {tools.slice(2).map((t) => (
+                    <button
+                      class="shape-tile"
+                      key={t.tool}
+                      onClick={() => {
+                        tool(t.tool);
+                        setPanel(null);
+                      }}
+                    >
+                      <Icon name={t.icon} size={28} />
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              )}
               {panel === "brush" && (
                 <>
                   <ColorPicker
@@ -1054,6 +1414,25 @@ export function App() {
               )}
               {panel === "view" && (
                 <>
+                  <div class="standard-views">
+                    {(
+                      [
+                        "front",
+                        "back",
+                        "left",
+                        "right",
+                        "top",
+                        "bottom",
+                      ] as const
+                    ).map((axis) => (
+                      <button
+                        key={axis}
+                        onClick={() => view.current?.standardView(axis)}
+                      >
+                        {axis[0].toUpperCase() + axis.slice(1)}
+                      </button>
+                    ))}
+                  </div>
                   <div class="action-grid">
                     <Action
                       icon="arrowLeft"
@@ -1452,13 +1831,14 @@ export function App() {
               {panel === "access" && (
                 <>
                   <Toggle
-                    label="Assisted touch"
-                    detail="Larger controls, slower camera and stronger stroke smoothing."
-                    checked={prefs.assist}
-                    change={(v) => {
-                      pref({ assist: v });
-                      if (v) setBrush((b) => ({ ...b, smoothing: 0.65 }));
-                    }}
+                    label="Pin navigation controls"
+                    checked={!!prefs.pinNav}
+                    change={(v) => pref({ pinNav: v })}
+                  />
+                  <Toggle
+                    label="Lower toolbars"
+                    checked={prefs.lowerTools !== false}
+                    change={(v) => pref({ lowerTools: v })}
                   />
                   <Toggle
                     label="Tools on left"
@@ -1521,8 +1901,82 @@ export function App() {
           exportModel={() => void output("model")}
           exportImage={() => void output("image")}
           importModel={() => modelFile.current?.click()}
+          duplicate={duplicateProject}
+          versions={() => listVersions(workspace.current)}
+          restoreVersion={(number) => void restoreVersion(number)}
+          registerBack={(handler) => {
+            galleryBack.current = handler;
+          }}
           busy={busy}
         />
+      )}
+      {recoveredDraft && (
+        <section
+          class="recovery-screen"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Interrupted stroke"
+        >
+          <Icon name="file" size={36} />
+          <h2>Interrupted drawing recovered</h2>
+          <p>
+            A recoverable part of your last stroke was saved before the
+            interruption. Keep it or return to the last completed save.
+          </p>
+          <Action
+            icon="check"
+            primary
+            onClick={() => {
+              const p = recoveredDraft;
+              if (commit(p)) setRecoveredDraft(null);
+            }}
+          >
+            Keep recovered stroke
+          </Action>
+          <Action
+            icon="close"
+            onClick={() => {
+              setBusy(true);
+              void clearStrokeDraft(workspace.current)
+                .then(() => setRecoveredDraft(null))
+                .catch(() => notify("Unable to discard draft. Retry."))
+                .finally(() => setBusy(false));
+            }}
+          >
+            Discard interrupted stroke
+          </Action>
+        </section>
+      )}
+      {recoveryBlocked && (
+        <section class="recovery-screen" role="alert">
+          <Icon name="warning" size={36} />
+          <h2>Artwork recovery needed</h2>
+          <p>
+            Your existing files have not been replaced. Close other editor tabs
+            or update Android System WebView if required, then retry.
+          </p>
+          <Action icon="rotate" onClick={() => location.reload()} primary>
+            Retry recovery
+          </Action>
+          <Action icon="folder" onClick={() => backupFile.current?.click()}>
+            Open an external backup
+          </Action>
+        </section>
+      )}
+      {storageError && !recoveryBlocked && (
+        <section class="save-warning" role="alert">
+          <Icon name="warning" />
+          <div>
+            <strong>Changes not saved</strong>
+            <small>Previous saved artwork is protected.</small>
+          </div>
+          <Action icon="rotate" onClick={() => saveLater(history.current)}>
+            Retry
+          </Action>
+          <Action icon="export" onClick={() => void output("backup")}>
+            Backup
+          </Action>
+        </section>
       )}
       {toast && (
         <div class="toast" role="status">
@@ -1536,7 +1990,13 @@ export function App() {
         </div>
       )}
       <span class="sr-only" role="status">
-        {saved ? "Saved locally" : busy ? "Working" : "Saving"}
+        {storageError
+          ? "Save failed"
+          : saved
+            ? "Saved locally"
+            : busy
+              ? "Working"
+              : "Saving"}
       </span>
       {(!ready || busy) && (
         <div class="busy-overlay" role="status">

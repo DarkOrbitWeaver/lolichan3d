@@ -29,6 +29,7 @@ export interface InputState {
   pan: boolean;
   clip: number | null;
   assist: boolean;
+  precision: boolean;
   paper: boolean;
   grid: boolean;
   eco: boolean;
@@ -39,6 +40,7 @@ interface Entry {
   paint: PaintSurface;
   model: Model;
 }
+export type Orientation = [Point, Point, Point];
 export interface Guide {
   tool: DrawingTool;
   start: Point;
@@ -51,6 +53,20 @@ export class Viewport {
   private renderer: T.WebGLRenderer;
   private resize: ResizeObserver;
   private grid: T.GridHelper;
+  private canvasOutline = new T.LineLoop(
+    new T.BufferGeometry().setFromPoints([
+      new T.Vector3(-1, -1, 0),
+      new T.Vector3(1, -1, 0),
+      new T.Vector3(1, 1, 0),
+      new T.Vector3(-1, 1, 0),
+    ]),
+    new T.LineBasicMaterial({
+      color: 0x7897c5,
+      transparent: true,
+      opacity: 0.75,
+      depthTest: false,
+    }),
+  );
   private entries = new Map<string, Entry>();
   private ray = new T.Raycaster();
   private target = new T.Vector3();
@@ -63,6 +79,8 @@ export class Viewport {
   private filtered: Point = [0, 0];
   private start: Point = [0, 0];
   private stroke: Dab[] = [];
+  private lastJournal = 0;
+  private journaled = false;
   private strokeTarget: { object: string; layer: string } | null = null;
   private anchor: { point: Point; key: string } | null = null;
   private clipPlane = new T.Plane(new T.Vector3(-1, 0, 0), 0);
@@ -80,6 +98,9 @@ export class Viewport {
     private onSelect: (o: string) => void,
     private onStatus: (s: string) => void,
     private onGuide: (guide: Guide | null) => void,
+    private onDraft: (object: string, layer: string, dabs: Dab[]) => void,
+    private onDraftEnd: (committed: boolean) => void,
+    private onOrientation: (axes: Orientation) => void,
     private onTransform: (id: string, values: TransformValues) => boolean,
   ) {
     this.renderer = new T.WebGLRenderer({
@@ -96,7 +117,8 @@ export class Viewport {
     this.scene.add(key);
     this.grid = new T.GridHelper(20, 40, 0x95a3b2, 0xb7bdc6);
     this.grid.position.y = -1.05;
-    this.scene.add(this.grid);
+    this.scene.add(this.grid, this.canvasOutline);
+    this.canvasOutline.visible = false;
     this.resize = new ResizeObserver(() => {
       const w = canvas.clientWidth,
         h = canvas.clientHeight;
@@ -222,6 +244,17 @@ export class Viewport {
       this.renderer.setPixelRatio(ratio);
     this.scene.background = new T.Color(s.paper ? "#f4f3ef" : "#222833");
     this.grid.visible = s.grid;
+    const selected = this.entries.get(s.selected);
+    this.canvasOutline.visible =
+      !!selected &&
+      selected.model.shape === "sketch" &&
+      selected.mesh.visible &&
+      (s.mode === "view" || s.mode === "shape");
+    if (this.canvasOutline.visible && selected) {
+      this.canvasOutline.position.copy(selected.mesh.position);
+      this.canvasOutline.quaternion.copy(selected.mesh.quaternion);
+      this.canvasOutline.scale.copy(selected.mesh.scale);
+    }
     this.clipPlane.constant = s.clip ?? 0;
     for (const e of this.entries.values()) {
       e.paint.compose(e.model);
@@ -254,7 +287,32 @@ export class Viewport {
     this.camera.position.setFromSpherical(this.orbit).add(this.target);
     this.camera.lookAt(this.target);
     this.camera.updateMatrixWorld();
+    const inv = this.camera.quaternion.clone().invert();
+    this.onOrientation(
+      [
+        new T.Vector3(1, 0, 0),
+        new T.Vector3(0, 1, 0),
+        new T.Vector3(0, 0, 1),
+      ].map((v) => {
+        v.applyQuaternion(inv);
+        return [v.x * 19, -v.y * 19] as Point;
+      }) as Orientation,
+    );
     this.invalidate();
+  }
+  standardView(axis: "front" | "back" | "left" | "right" | "top" | "bottom") {
+    this.cancelGuide();
+    const angles = {
+      front: [Math.PI / 2, 0],
+      back: [Math.PI / 2, Math.PI],
+      left: [Math.PI / 2, -Math.PI / 2],
+      right: [Math.PI / 2, Math.PI / 2],
+      top: [0.001, 0],
+      bottom: [Math.PI - 0.001, 0],
+    }[axis];
+    this.orbit.phi = angles[0];
+    this.orbit.theta = angles[1];
+    this.updateCamera();
   }
   zoom(f: number) {
     this.cancelGuide();
@@ -386,6 +444,19 @@ export class Viewport {
     const entry = this.entries.get(t.object);
     if (!entry) return;
     const sketch = entry.model.shape === "sketch";
+    if (this.state().precision && (b.tool === "brush" || b.tool === "erase")) {
+      const bounds = this.canvas.getBoundingClientRect();
+      y = Math.max(bounds.top + 2, y - 32);
+      this.canvas.parentElement?.style.setProperty(
+        "--cursor-x",
+        x - bounds.left + "px",
+      );
+      this.canvas.parentElement?.style.setProperty(
+        "--cursor-y",
+        y - bounds.top + "px",
+      );
+      this.canvas.parentElement?.classList.add("precision-drawing");
+    }
     const hit = this.hit(x, y, sketch ? t.object : undefined);
     if (!hit || hit.object.userData.id !== t.object || !hit.uv) return;
     // Sketch brush diameter is expressed in screen pixels and converted to UV
@@ -407,6 +478,22 @@ export class Viewport {
     this.stroke.push(d);
     entry.paint.dab(entry.model, t.layer, d);
     this.invalidate();
+  }
+  flushDraft(force = false) {
+    const t = this.strokeTarget,
+      b = this.strokeBrush;
+    if (
+      !t ||
+      !b ||
+      !this.stroke.length ||
+      (b.tool !== "brush" && b.tool !== "erase")
+    )
+      return;
+    const now = performance.now();
+    if (!force && now - this.lastJournal < 450 && this.journaled) return;
+    this.lastJournal = now;
+    this.journaled = true;
+    this.onDraft(t.object, t.layer, this.stroke.slice());
   }
   private segment(a: Point, b: Point) {
     const spacing = Math.max(1, (this.strokeBrush?.size ?? 5) * 0.24);
@@ -480,9 +567,12 @@ export class Viewport {
     this.strokeTarget = { object: s.selected, layer: s.layer };
     this.strokeBrush = { ...s.brush };
     this.stroke = [];
+    this.journaled = false;
+    this.lastJournal = 0;
     if (s.brush.tool === "brush" || s.brush.tool === "erase") {
       this.cancelGuide();
       this.paintAt(...p);
+      this.flushDraft();
     } else {
       const key = s.selected + ":" + s.layer + ":" + s.brush.tool;
       if (this.anchor?.key !== key) this.cancelGuide();
@@ -578,8 +668,10 @@ export class Viewport {
       ];
     this.segment(this.filtered, next);
     this.filtered = next;
+    this.flushDraft();
   };
   private finish(commit: boolean) {
+    this.canvas.parentElement?.classList.remove("precision-drawing");
     const drag = this.dragging;
     this.dragging = null;
     if (drag) {
@@ -605,7 +697,17 @@ export class Viewport {
     this.strokeTarget = null;
     this.strokeBrush = null;
     this.stroke = [];
-    if (t && d.length && (!commit || !this.onStroke(t.object, t.layer, d))) {
+    const accepted = !!(
+      t &&
+      d.length &&
+      commit &&
+      this.onStroke(t.object, t.layer, d)
+    );
+    if (this.journaled) {
+      this.journaled = false;
+      this.onDraftEnd(accepted);
+    }
+    if (t && d.length && !accepted) {
       const e = this.entries.get(t.object);
       if (e) e.paint.rebuild(e.model);
       this.invalidate();
@@ -673,6 +775,8 @@ export class Viewport {
     this.canvas.removeEventListener("wheel", this.wheel);
     this.canvas.removeEventListener("webglcontextlost", this.lost);
     this.canvas.removeEventListener("webglcontextrestored", this.restored);
+    this.canvasOutline.geometry.dispose();
+    this.canvasOutline.material.dispose();
     this.grid.geometry.dispose();
     (this.grid.material as T.Material).dispose();
     for (const e of this.entries.values()) {

@@ -31,3 +31,6 @@ v0.2.0 implements a canvas-first design with compact dark chrome and pale paper,
 ## Design gates still outstanding
 
 Real low-end Android and friend usability tests; larger controls and non-drag alternatives on all advanced tools; accessibility-service traversal; editable spatial stroke selection and individual transformations; better brush projection and sparse tile memory; reference image planes; camera bookmarks, playback, presentation; richer layer/mask and sculpting workflows. Do not label this feature set full Mental Canvas/Photoshop/Blender parity.
+
+## Approved v0.3.0 refinement
+Preserve 48dp touch targets, larger assisted controls and compact visual chrome; prioritize interaction counts over minimal visible buttons. Four creative workspaces and contextual Inside. Profile switch in dock, direct brush/eraser/line, grouped secondary shapes, preferred hand rail and optional pinned navigation. Remove generic persistent instructions. View is temporary; switching profiles must preserve artwork, camera, selected layer and current tool. Precision currently implements an offset freehand cursor, not the complete magnifier/step workflow. Gallery artwork, templates, import, export, details and revision history are separate views. Version recovery opens a copy. See DEVELOPMENT_HANDOFF and RELIABILITY for exact implementation, evidence and remaining work.

@@ -6,6 +6,8 @@ import android.util.Base64;
 import androidx.webkit.JavaScriptReplyProxy;
 import org.json.JSONObject;
 import java.io.*;
+import java.security.MessageDigest;
+import java.util.Locale;
 
 /** Bounded, origin-scoped transfer to the Android Storage Access Framework. */
 final class ExportBridge {
@@ -16,6 +18,8 @@ final class ExportBridge {
     private OutputStream stream;
     private String name, mime;
     private long expected, received;
+    private MessageDigest digest;
+    private String expectedHash;
     private boolean choosing;
     private JavaScriptReplyProxy pending;
 
@@ -30,7 +34,9 @@ final class ExportBridge {
                     if (temp != null || choosing) throw new IOException("An export is already active");
                     name = msg.getString("name");
                     mime = msg.getString("mime");
-                    expected = msg.getLong("size");
+                    expected = msg.getLong("size");expectedHash=msg.getString("sha256");
+                    if(!expectedHash.matches("[a-f0-9]{64}"))throw new IOException("Invalid export checksum");
+                    digest=MessageDigest.getInstance("SHA-256");
                     if (!name.matches("[A-Za-z0-9._ -]{1,120}") || !name.matches(".*\\.(loli3d|glb|png)$") ||
                         !(mime.equals("application/json") || mime.equals("model/gltf-binary") || mime.equals("image/png")) ||
                         expected < 0 || expected > MAX_BYTES) throw new IOException("Unsupported export");
@@ -43,13 +49,15 @@ final class ExportBridge {
                     if (stream == null || choosing) throw new IOException("No open export");
                     byte[] bytes = Base64.decode(msg.getString("data"), Base64.NO_WRAP);
                     if (bytes.length > MAX_CHUNK || received + bytes.length > expected) throw new IOException("Invalid chunk size");
-                    stream.write(bytes);
+                    stream.write(bytes);digest.update(bytes);
                     received += bytes.length;
                     send(reply, "ok", "");
                     break;
                 case "finish":
                     if (stream == null || received != expected || choosing) throw new IOException("Incomplete export");
                     stream.close(); stream = null;
+                    StringBuilder actual=new StringBuilder();for(byte b:digest.digest())actual.append(String.format(Locale.ROOT,"%02x",b&255));
+                    if(!expectedHash.equals(actual.toString()))throw new IOException("Export checksum mismatch");
                     choosing = true; pending = reply;
                     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -94,7 +102,7 @@ final class ExportBridge {
         try { if (stream != null) stream.close(); } catch (IOException ignored) {}
         stream = null;
         if (temp != null) temp.delete();
-        temp = null; pending = null; choosing = false; received = expected = 0;
+        temp = null; pending = null; choosing = false; received = expected = 0;digest=null;expectedHash=null;
     }
     private static void send(JavaScriptReplyProxy reply, String status, String message) {
         if (reply == null) return;

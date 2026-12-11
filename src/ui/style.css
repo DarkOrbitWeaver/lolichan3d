@@ -1369,3 +1369,461 @@ h3 {
 .view-rail {
   max-height: calc(100% - var(--top) - var(--bottom) - 30px);
 }
+
+/* v0.3 workspace: smaller visual chrome, intact hit targets. */
+.studio {
+  --header: 50px;
+  --dock: 56px;
+  --rail: 54px;
+  --touch: 48px;
+}
+.studio.assisted {
+  --header: 58px;
+  --dock: 66px;
+  --rail: 62px;
+  --touch: 56px;
+}
+.studio.precision {
+  --rail: 54px;
+  --touch: 48px;
+}
+.project-title {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.project-title > span {
+  flex: none;
+}
+.glass {
+  background: #282e38f0;
+  box-shadow: 0 3px 10px #0e162021;
+}
+.tool-rail,
+.view-rail {
+  padding: 3px 1px;
+  gap: 0;
+  border-radius: 12px;
+}
+.tool-rail .icon-button,
+.view-rail .icon-button,
+.ink-button {
+  width: var(--touch);
+  height: var(--touch);
+  min-height: var(--touch);
+}
+.lower-tools .tool-rail {
+  top: auto;
+  bottom: calc(var(--bottom) + 32px);
+  max-height: calc(100% - var(--top) - var(--bottom) - 48px);
+}
+.mode-button {
+  min-height: 48px;
+}
+.profile-button {
+  max-width: 85px;
+}
+.mode-dock {
+  gap: 1px;
+}
+.sheet-actions {
+  display: flex;
+  align-items: center;
+}
+.inspector.expanded {
+  max-height: 78%;
+}
+.profile-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  background: #1f242d;
+  border-radius: 12px;
+}
+.profile-switch button,
+.standard-views button {
+  min-height: var(--touch);
+  background: #343c49;
+  color: #e4e9f4;
+  border-radius: 9px;
+  padding: 3px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.profile-switch button.active {
+  background: #b4c6f4;
+  color: #17243a;
+}
+.standard-views {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.orientation {
+  position: absolute;
+  top: calc(var(--top) + 9px);
+  right: 10px;
+  width: 54px;
+  height: 54px;
+  background: #f4f3efda;
+  border: 1px solid #8e9ba42e;
+  border-radius: 14px;
+  z-index: 3;
+  padding: 0;
+}
+.orientation svg {
+  width: 100%;
+  height: 100%;
+}
+.right-rail .orientation {
+  right: auto;
+  left: 10px;
+}
+.focus-palette {
+  position: absolute;
+  left: 8px;
+  bottom: 12px;
+  display: flex;
+  border-radius: 13px;
+  padding: 3px;
+  z-index: 4;
+}
+.focus-mode .inspector {
+  bottom: 65px;
+}
+.precision-cursor {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  left: var(--cursor-x);
+  top: var(--cursor-y);
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid #7998c6;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #fff8;
+}
+.precision-cursor:after,
+.precision-cursor:before {
+  content: "";
+  position: absolute;
+  background: #7998c6;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.precision-cursor:after {
+  width: 32px;
+  height: 1px;
+}
+.precision-cursor:before {
+  height: 32px;
+  width: 1px;
+}
+.precision-drawing .precision-cursor {
+  display: block;
+}
+.recovery-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: #222731;
+  color: #edf0f7;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+}
+.recovery-screen p {
+  max-width: 360px;
+  color: #b8c2d3;
+}
+.save-warning {
+  position: absolute;
+  z-index: 25;
+  top: var(--top);
+  left: 6px;
+  right: 6px;
+  background: #40372d;
+  border: 1px solid #d4ae6e88;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px;
+  border-radius: 12px;
+  color: #f2d5a5;
+}
+.save-warning > div {
+  flex: 1;
+  min-width: 0;
+}
+.save-warning small {
+  display: block;
+  font-size: 10px;
+}
+.save-warning .action {
+  padding: 6px;
+  font-size: 11px;
+  gap: 3px;
+}
+.save-warning .action svg {
+  width: 15px;
+}
+.toast {
+  box-shadow: 0 4px 12px #0003;
+}
+.studio .context-hint {
+  display: none;
+}
+@media (max-width: 365px) {
+  .studio {
+    --header: 50px;
+    --dock: 56px;
+    --touch: 48px;
+    --rail: 54px;
+  }
+  .studio.assisted {
+    --header: 56px;
+    --dock: 64px;
+    --rail: 60px;
+    --touch: 54px;
+  }
+  .header-actions .icon-button {
+    width: 48px;
+  }
+  .project-title strong {
+    font-size: 12px;
+  }
+  .mode-button {
+    font-size: 10px;
+  }
+  .profile-button {
+    font-size: 9px;
+  }
+}
+@media (min-width: 760px) {
+  .studio {
+    --header: 54px;
+    --dock: 60px;
+  }
+  .inspector.expanded {
+    max-height: none;
+  }
+  .mode-dock {
+    height: var(--dock);
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .lower-tools .tool-rail {
+    bottom: calc(var(--bottom) + 6px);
+    max-height: calc(100% - var(--top) - var(--bottom) - 12px);
+  }
+  .orientation {
+    width: 48px;
+    height: 48px;
+  }
+}
+
+/* Gallery pages keep project actions off the artwork grid. */
+.gallery-v3 .library-header {
+  padding: 10px 12px;
+}
+.gallery-v3 .wordmark h1,
+.gallery-heading h1 {
+  font-size: 20px;
+  letter-spacing: -0.4px;
+  font-weight: 650;
+}
+.gallery-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.gallery-v3 .brand-mark {
+  width: 38px;
+  height: 38px;
+}
+.gallery-v3 .library-body {
+  padding: 14px 14px 24px;
+}
+.gallery-create {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 8px;
+}
+.gallery-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 22px 0 8px;
+  gap: 8px;
+}
+.gallery-section h2 {
+  font-size: 17px;
+}
+.gallery-search-button {
+  min-height: 48px;
+  min-width: 55px;
+  background: transparent;
+  color: #b4c6f4;
+  font-size: 12px;
+}
+.gallery-search {
+  width: 100%;
+  padding: 12px;
+  background: #1d222b;
+  color: #edf0f7;
+  border: 1px solid #ffffff20;
+  border-radius: 10px;
+  margin-bottom: 10px;
+}
+.art-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.gallery-card {
+  position: relative;
+  min-width: 0;
+  background: #303743;
+  border: 1px solid #ffffff12;
+  border-radius: 13px;
+  overflow: hidden;
+}
+.gallery-card.current {
+  border-color: #9bb1da;
+}
+.gallery-card .project-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  min-height: 0;
+  padding: 6px;
+  gap: 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.gallery-card .project-thumb {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4/3;
+  border-radius: 8px;
+}
+.gallery-card-meta {
+  min-width: 0;
+  padding: 2px 3px 4px;
+}
+.gallery-card.current .gallery-card-meta {
+  padding-right: 36px;
+}
+.gallery-card .project-card strong {
+  font-size: 12px;
+}
+.gallery-card .project-card small {
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gallery-card .card-menu {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: #c4cfe2;
+}
+.gallery-options {
+  display: grid;
+  gap: 10px;
+}
+.gallery-options p {
+  font-size: 12px;
+  color: #aab6c9;
+  line-height: 1.5;
+  margin: 0 2px 8px;
+}
+.gallery-options .action {
+  min-height: 56px;
+}
+.gallery-empty {
+  color: #aab6c9;
+  font-size: 13px;
+  padding: 24px 8px;
+  text-align: center;
+}
+.version-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px;
+  background: #303743;
+  border-radius: 12px;
+}
+.version-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.version-row strong,
+.version-row small {
+  display: block;
+  font-size: 12px;
+}
+.version-row small {
+  color: #aeb9ca;
+  font-size: 10px;
+  margin-top: 3px;
+}
+.version-row button {
+  min-height: 48px;
+  padding: 8px;
+  background: #455572;
+  color: #e5edfc;
+  border-radius: 9px;
+  font-size: 12px;
+}
+.inspector-dismiss {
+  position: absolute;
+  inset: var(--top) 0 var(--bottom);
+  background: transparent;
+  z-index: 2;
+  cursor: default;
+}
+.focus-mode .inspector-dismiss {
+  inset: 0;
+}
+.focus-palette {
+  z-index: 4;
+}
+.gallery-v3 .project-preview {
+  object-fit: contain;
+  background: inherit;
+}
+
+.gallery-v3 .library-body > .action {
+  width: 100%;
+  justify-content: center;
+}
+.orientation svg {
+  overflow: visible;
+}
+.slate .orientation {
+  background: #282e38;
+  border-color: #53617b;
+}
+.slate .orientation text {
+  filter: brightness(1.45);
+}

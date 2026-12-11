@@ -18,6 +18,7 @@ async function closeGallery(page: Page) {
 }
 async function backup(page: Page) {
   await gallery(page);
+  await page.getByRole("button", { name: "Export current artwork" }).click();
   const event = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export editable backup" }).click();
   const dl = await event;
@@ -63,9 +64,7 @@ test("spatial sketch, precision tools, layers, project library, offline recovery
   await page.goto("/");
   await saved(page);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.locator(".context-hint")).toHaveText(
-    "Draw freely on your canvas",
-  );
+  await expect(page.locator(".context-hint")).toHaveCount(0);
   const { x, y } = await center(page);
   await draw(
     page,
@@ -94,6 +93,9 @@ test("spatial sketch, precision tools, layers, project library, offline recovery
   );
   await page.getByRole("button", { name: "Redo", exact: true }).click();
   await saved(page);
+  await page
+    .getByRole("button", { name: "More drawing tools", exact: true })
+    .click();
   await page.getByRole("button", { name: "Ellipse", exact: true }).click();
   await draw(page, [
     [x - 42, y - 65],
@@ -131,6 +133,7 @@ test("spatial sketch, precision tools, layers, project library, offline recovery
   await gallery(page);
   await expect(page.locator(".project-preview").first()).toBeVisible();
   await page.screenshot({ path: "test-results/project-library.png" });
+  await page.getByRole("button", { name: "New project", exact: true }).click();
   await page
     .getByRole("button", { name: /3D object Paint and shape models/ })
     .click();
@@ -138,13 +141,18 @@ test("spatial sketch, precision tools, layers, project library, offline recovery
   const sphere = await backup(page);
   expect(sphere.doc.objects[0].shape).toBe("sphere");
   const c = await center(page);
-  await page.getByRole("button", { name: "Brush", exact: true }).click();
+  if (
+    (await page
+      .getByRole("button", { name: "Brush", exact: true })
+      .getAttribute("aria-pressed")) !== "true"
+  )
+    await page.getByRole("button", { name: "Brush", exact: true }).click();
   await draw(page, [
     [c.x - 10, c.y],
     [c.x + 20, c.y + 15],
   ]);
   await saved(page);
-  await page.getByRole("button", { name: "Shape", exact: true }).click();
+  await page.getByRole("button", { name: "Model", exact: true }).click();
   for (const [button, field] of [
     ["Move object", "position"],
     ["Rotate object", "rotation"],
@@ -167,7 +175,7 @@ test("spatial sketch, precision tools, layers, project library, offline recovery
   await page.getByRole("button", { name: "Add object", exact: true }).click();
   await page.getByRole("button", { name: "Hollow bowl", exact: true }).click();
   await saved(page);
-  await page.getByRole("button", { name: "Inside", exact: true }).click();
+  await page.getByRole("button", { name: "Paint", exact: true }).click();
   await page.getByRole("button", { name: "Cutaway settings" }).click();
   await page.getByRole("checkbox", { name: /Temporary cutaway/ }).check();
   await page.getByRole("button", { name: "Close panel" }).click();
@@ -192,6 +200,7 @@ test("spatial sketch, precision tools, layers, project library, offline recovery
   await expect(
     page.getByRole("button", { name: /Untitled model/ }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Export current artwork" }).click();
   const glb = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export 3D model" }).click();
   expect((await readFile((await (await glb).path())!)).readUInt32LE(0)).toBe(
@@ -322,10 +331,16 @@ test("compact viewport, color picker and economy preference", async ({
   await page.getByRole("button", { name: "Increase Red", exact: true }).click();
   await page.getByRole("button", { name: "Close panel", exact: true }).click();
   await page
+    .getByRole("button", { name: "Workspace profile", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Assisted", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Workspace profile", exact: true })
+    .click();
+  await page
     .getByRole("button", { name: "Workspace preferences", exact: true })
     .click();
   await page.getByRole("checkbox", { name: /Economy rendering/ }).check();
-  await page.getByRole("checkbox", { name: /Assisted touch/ }).check();
   await page.getByRole("button", { name: "Close panel", exact: true }).click();
   await expect(page.locator(".studio")).toHaveClass(/assisted/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
@@ -335,4 +350,232 @@ test("compact viewport, color picker and economy preference", async ({
   await page.reload();
   await saved(page);
   await expect(page.locator(".studio")).toHaveClass(/assisted/);
+});
+
+async function corrupt(page: Page, all: boolean) {
+  await page.evaluate(async (all) => {
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open("lolichan3d", 4);
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result,
+          t = db.transaction("revisions", "readwrite"),
+          s = t.objectStore("revisions"),
+          r = s.getAll();
+        r.onsuccess = () => {
+          const records = r.result.sort((a, b) => b.number - a.number);
+          for (const row of all ? records : records.slice(0, 1))
+            s.put({ ...row, json: row.json + "broken" });
+        };
+        t.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        t.onerror = () => {
+          db.close();
+          reject(t.error);
+        };
+      };
+    });
+  }, all);
+}
+test("checkpoint fallback, recovery copy and corruption gate", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await saved(page);
+  const { x, y } = await center(page);
+  await draw(page, [
+    [x - 15, y],
+    [x + 15, y + 8],
+  ]);
+  await saved(page);
+  const older = (await backup(page)).doc;
+  await draw(page, [
+    [x - 15, y + 24],
+    [x + 15, y + 30],
+  ]);
+  await saved(page);
+  const newer = (await backup(page)).doc;
+  expect(newer.objects[0].layers[0].dabs.length).toBeGreaterThan(
+    older.objects[0].layers[0].dabs.length,
+  );
+  await corrupt(page, false);
+  await page.reload();
+  await saved(page);
+  expect((await backup(page)).doc).toEqual(older);
+  await gallery(page);
+  await page.getByRole("button", { name: "Current project actions" }).click();
+  await page.getByRole("button", { name: "Version history" }).click();
+  const copies = page.locator(".version-row button:enabled");
+  await expect(copies.first()).toBeEnabled();
+  await copies.first().click();
+  await saved(page);
+  expect((await backup(page)).doc.objects).toEqual(older.objects);
+  await corrupt(page, true);
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Artwork recovery needed" }),
+  ).toBeVisible();
+  await expect(page.locator(".editor-surface")).toHaveAttribute("inert", "");
+  await page
+    .locator("input[accept='.loli3d']")
+    .setInputFiles({
+      name: "recovery.loli3d",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(older)),
+    });
+  await saved(page);
+  await expect(
+    page.getByRole("heading", { name: "Artwork recovery needed" }),
+  ).toHaveCount(0);
+  expect((await backup(page)).doc).toEqual(older);
+});
+test("profile switching and temporary navigation retain selected layer and tool", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await saved(page);
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.getByRole("button", { name: "Add paint layer" }).click();
+  await page.getByRole("button", { name: "Close panel" }).click();
+  await page
+    .getByRole("button", { name: "Straight line", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Navigation", exact: true }).click();
+  await page.getByRole("button", { name: "Navigation", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Straight line", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  for (const profile of ["Assisted", "Precision", "Standard"]) {
+    await page
+      .getByRole("button", { name: "Workspace profile", exact: true })
+      .click();
+    await page.getByRole("button", { name: profile, exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Straight line", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  }
+  const { x, y } = await center(page);
+  await page.touchscreen.tap(x - 30, y);
+  await page.touchscreen.tap(x + 30, y);
+  await saved(page);
+  const p = (await backup(page)).doc;
+  expect(p.objects[0].layers[0].dabs).toHaveLength(0);
+  expect(p.objects[0].layers[1].dabs.length).toBeGreaterThan(0);
+});
+
+test("live stroke draft is durable and cancelled gestures do not resurrect it", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await saved(page);
+  const { x, y } = await center(page);
+  const cdp = await page.context().newCDPSession(page);
+  const readDraft = () =>
+    page.evaluate(
+      async () =>
+        new Promise<any>((resolve, reject) => {
+          const r = indexedDB.open("lolichan3d", 4);
+          r.onerror = () => reject(r.error);
+          r.onsuccess = () => {
+            const db = r.result;
+            const q = db.transaction("drafts").objectStore("drafts").getAll();
+            q.onsuccess = () => {
+              db.close();
+              resolve(q.result[0] ?? null);
+            };
+            q.onerror = () => reject(q.error);
+          };
+        }),
+    );
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x, y }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: x + 20, y: y + 10 }],
+  });
+  await expect.poll(async () => !!(await readDraft())).toBe(true);
+  const draft = await readDraft();
+  expect(draft.dabs.length).toBeGreaterThan(0);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchCancel",
+    touchPoints: [],
+  });
+  await expect.poll(async () => await readDraft()).toBe(null);
+  await cdp.detach();
+  const original = (await backup(page)).doc;
+  expect(original.objects[0].layers[0].dabs).toHaveLength(0);
+  // Simulate process interruption by restoring the exact draft actually journaled above.
+  await page.evaluate(
+    async (draft) =>
+      new Promise<void>((resolve, reject) => {
+        const r = indexedDB.open("lolichan3d", 4);
+        r.onsuccess = () => {
+          const db = r.result,
+            t = db.transaction(["projects", "drafts"], "readwrite"),
+            q = t.objectStore("projects").get("active-id");
+          q.onsuccess = () => t.objectStore("drafts").put(draft, q.result);
+          t.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          t.onerror = () => reject(t.error);
+        };
+        r.onerror = () => reject(r.error);
+      }),
+    draft,
+  );
+  await page.reload();
+  await expect(
+    page.getByRole("dialog", { name: "Interrupted stroke" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Keep recovered stroke" }).click();
+  await saved(page);
+  expect((await backup(page)).doc.objects[0].layers[0].dabs).toEqual(
+    draft.dabs,
+  );
+  await page.reload();
+  await saved(page);
+  await expect(
+    page.getByRole("dialog", { name: "Interrupted stroke" }),
+  ).toHaveCount(0);
+});
+test("failed checkpoint write leaves previous artwork and exposes retry", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await saved(page);
+  const original = (await backup(page)).doc;
+  await page.evaluate(() => {
+    const original = IDBObjectStore.prototype.put;
+    const wrapped = function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore["put"]>
+    ) {
+      if (this.name === "revisions")
+        throw new DOMException("Test storage full", "QuotaExceededError");
+      return original.apply(this, args);
+    };
+    IDBObjectStore.prototype.put = wrapped;
+  });
+  const { x, y } = await center(page);
+  await draw(page, [
+    [x - 10, y],
+    [x + 10, y + 12],
+  ]);
+  await expect(
+    page.getByText("Changes not saved", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("dialog", { name: "Interrupted stroke" }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Discard interrupted stroke" })
+    .click();
+  await saved(page);
+  expect((await backup(page)).doc).toEqual(original);
 });
