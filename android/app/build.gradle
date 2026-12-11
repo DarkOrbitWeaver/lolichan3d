@@ -1,4 +1,9 @@
 plugins { id 'com.android.application' }
+
+// Keep debug updates installable after disposable SDK/toolchain cleanup.
+// This developer-only key is ignored by Git; CI falls back to its own debug key.
+def persistentDebugKey = rootProject.file('../.tools/android-signing/debug.keystore')
+
 android {
     namespace 'com.darkorbitweaver.lolichan3d'
     compileSdk 35
@@ -8,6 +13,13 @@ android {
         targetSdk 35
         versionCode 1
         versionName '0.1.0'
+    }
+    signingConfigs {
+        debug {
+            if (persistentDebugKey.isFile()) {
+                storeFile persistentDebugKey
+            }
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

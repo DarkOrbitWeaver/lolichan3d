@@ -9,7 +9,9 @@ if not exist node_modules call npm ci
 if errorlevel 1 goto fail
 call npm run build || goto fail
 call gradle -p android :app:assembleDebug --no-daemon || goto fail
-echo Debug APK: android\app\build\outputs\apk\debug\app-debug.apk
+if not exist release mkdir release
+copy /y "android\app\build\outputs\apk\debug\app-debug.apk" "release\Lolichan3D-debug.apk" >nul || goto fail
+echo Debug APK: release\Lolichan3D-debug.apk
 pause
 exit /b 0
 :missing
