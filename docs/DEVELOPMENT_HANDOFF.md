@@ -5,11 +5,11 @@ New repository cloned under RAMCA starter-project/lolichan3d. Initial v0.1.0 imp
 
 ## Evidence
 - Production TypeScript/Vite build succeeded.
-- Document/history, primitive atlas/bowl and mesh codec unit suites: 8 tests expected in final verification.
+- Document/history, primitive atlas/bowl and mesh codec unit suites: 8 tests passed.
 - Chrome Playwright Pixel 5 viewport end-to-end: dispatched touch start/move/end, verified saved brush marks, undo/redo, added layer, camera action, bowl, cutaway control, OBJ import, offline reload of saved document, GLB header/export and no page exceptions.
 - Screenshot captured at test-results/mobile-editor.png; inspected initial version, corrected overlapping newly created primitives and added focus.
 - Dependency audit initially found Preact, Vite and Vitest vulnerabilities; upgraded to patched versions and reached zero advisories. Recheck when installing or updating.
-- Android SDK, JDK and Gradle unavailable on local PC. Native project and GitHub Actions build workflow added. Native compilation and actual device behavior are not verified locally.
+- Android SDK, JDK and Gradle unavailable on local PC. Native project and GitHub Actions build workflow added. Native compilation and actual device behavior are not verified locally. GitHub Actions run 48875624722 concluded startup_failure with no jobs; the API did not expose a specific underlying cause. No APK was produced.
 
 ## First unfinished items
 1. Confirm hosted Android build; validate APK on target low-end phone in airplane mode, import/export through SAF, orientation and renderer recovery.

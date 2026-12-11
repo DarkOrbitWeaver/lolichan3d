@@ -29,7 +29,7 @@ The production website is in `dist/`. Serve it over HTTPS (or localhost); the se
 
 ## Android build
 
-Requires JDK 17, Android SDK platform 35/build-tools 35.0.0, Gradle 8.9, and the web build. Run `gradle -p android :app:assembleDebug --no-daemon`. The output is `android/app/build/outputs/apk/debug/app-debug.apk`. The GitHub Actions workflow also builds a debug APK. Debug APKs are for testing, not a production signing/update strategy. Android runtime and file handling must be validated on a real phone.
+Requires JDK 17, Android SDK platform 35/build-tools 35.0.0, Gradle 8.9, and the web build. Run `BuildAndroid.cmd` on Windows or `gradle -p android :app:assembleDebug --no-daemon` after building the web app. The output is `android/app/build/outputs/apk/debug/app-debug.apk`. The GitHub Actions workflow also builds a debug APK. Debug APKs are for testing, not a production signing/update strategy. Android runtime and file handling must be validated on a real phone.
 
 ## Known limitations
 
