@@ -15,6 +15,7 @@ import java.util.Collections;
 
 /** Offline, single-origin shell. The editor itself is shared with the website. */
 public final class MainActivity extends Activity {
+    static final String SUPPORT_URL = "https://ko-fi.com/darkorbitweaver";
     static final String ORIGIN = "https://appassets.androidplatform.net";
     private static final String ENTRY = ORIGIN + "/assets/index.html";
     private static final int PICK_FILE = 31;
@@ -28,7 +29,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackgroundColor(Color.rgb(29,35,46));
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -47,7 +48,7 @@ public final class MainActivity extends Activity {
 
     private void createWebView() {
         web = new WebView(this);
-        web.setBackgroundColor(Color.BLACK);
+        web.setBackgroundColor(Color.rgb(29,35,46));
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -95,6 +96,19 @@ public final class MainActivity extends Activity {
             WebViewCompat.addWebMessageListener(web, "AndroidFiles", Collections.singleton(ORIGIN),
                 (view, message, origin, mainFrame, reply) -> {
                     if (mainFrame && ORIGIN.equals(origin.toString())) exports.receive(message.getData(), reply);
+                });
+            // Explicit support action only; no arbitrary URL or in-app network capability.
+            WebViewCompat.addWebMessageListener(web, "AndroidSupport", Collections.singleton(ORIGIN),
+                (view, message, origin, mainFrame, reply) -> {
+                    if (!mainFrame || !ORIGIN.equals(origin.toString()) || !"open".equals(message.getData())) return;
+                    try {
+                        Intent external = new Intent(Intent.ACTION_VIEW, Uri.parse(SUPPORT_URL));
+                        external.addCategory(Intent.CATEGORY_BROWSABLE);
+                        startActivity(external);
+                        reply.postMessage("ok");
+                    } catch (RuntimeException e) {
+                        reply.postMessage("unavailable");
+                    }
                 });
             WebViewCompat.addWebMessageListener(web, "AndroidProjects", Collections.singleton(ORIGIN),
                 (view, message, origin, mainFrame, reply) -> {

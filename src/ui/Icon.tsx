@@ -55,7 +55,10 @@ export type IconName =
   | "help"
   | "arrowLeft"
   | "arrowRight"
-  | "warning";
+  | "warning"
+  | "heart"
+  | "info"
+  | "external";
 const paths: Record<IconName, JSX.Element> = {
   gallery: (
     <>
@@ -300,6 +303,21 @@ const paths: Record<IconName, JSX.Element> = {
   ),
   arrowLeft: <path d="m10 5-7 7 7 7M3 12h18" />,
   arrowRight: <path d="m14 5 7 7-7 7M3 12h18" />,
+  heart: (
+    <path d="M20.8 5.7a5.2 5.2 0 0 0-7.4 0L12 7l-1.4-1.3a5.2 5.2 0 0 0-7.4 7.4L12 21l8.8-7.9a5.2 5.2 0 0 0 0-7.4Z" />
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v6m0-10h.01" />
+    </>
+  ),
+  external: (
+    <>
+      <path d="M14 4h6v6m0-6-9 9" />
+      <path d="M10 4H4v16h16v-6" />
+    </>
+  ),
   warning: (
     <>
       <path d="M12 3 2 21h20L12 3Z" />

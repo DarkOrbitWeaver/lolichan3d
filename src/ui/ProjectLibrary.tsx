@@ -1,8 +1,15 @@
 import { useEffect, useState } from "preact/hooks";
 import type { WorkspaceInfo, VersionInfo } from "../core/library";
 import { Icon } from "./Icon";
+import {
+  About,
+  SupportIntro,
+  supportIntroDismissed,
+  dismissSupportIntro,
+} from "./About";
 import { IconButton, Action } from "./Controls";
-type Screen = "gallery" | "new" | "import" | "actions" | "export" | "versions";
+type Screen =
+  "gallery" | "new" | "import" | "actions" | "export" | "versions" | "about";
 interface Props {
   items: WorkspaceInfo[];
   active: string;
@@ -31,6 +38,15 @@ export function ProjectLibrary(p: Props) {
     [versionError, setVersionError] = useState(false);
   const [versionLoading, setVersionLoading] = useState(false);
   const [draft, setDraft] = useState(p.name);
+  const [introDismissed, setIntroDismissed] = useState(supportIntroDismissed);
+  function dismissIntro() {
+    dismissSupportIntro();
+    setIntroDismissed(true);
+  }
+  function openAbout() {
+    dismissIntro();
+    setScreen("about");
+  }
   const previous = () =>
     screen === "export" || screen === "versions" ? "actions" : "gallery";
   useEffect(() => {
@@ -95,12 +111,22 @@ export function ProjectLibrary(p: Props) {
                     actions: "Project details",
                     export: "Export artwork",
                     versions: "Version history",
+                    about: "About",
                   }[screen]
                 }
               </h1>
             </div>
           )}
-          <IconButton icon="close" label="Back to editor" onClick={p.close} />
+          <div class="gallery-header-actions">
+            {screen === "gallery" && (
+              <IconButton
+                icon="info"
+                label="About Lolichan3D"
+                onClick={openAbout}
+              />
+            )}
+            <IconButton icon="close" label="Back to editor" onClick={p.close} />
+          </div>
         </header>
         <div class="library-body">
           {screen === "gallery" && (
@@ -223,8 +249,12 @@ export function ProjectLibrary(p: Props) {
                   Export current artwork
                 </Action>
               )}
+              {!introDismissed && (
+                <SupportIntro dismiss={dismissIntro} about={openAbout} />
+              )}
             </>
           )}
+          {screen === "about" && <About />}
           {screen === "new" && (
             <div class="templates">
               <button

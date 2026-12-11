@@ -1,8 +1,10 @@
-/* Shared initial HTML and editor initialization screen. No minimum display duration. */
-.brand-launch{position:fixed;inset:0;z-index:35;display:grid;place-items:center;overflow:hidden;background:#000;color:#f4f4fa;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-.brand-launch-center{display:flex;flex-direction:column;align-items:center;gap:12px;max-width:90%;transform:translateY(-8%)}
-.brand-launch-center img{display:block;width:clamp(96px,35vw,144px);height:auto;aspect-ratio:1;border-radius:22%;object-fit:contain}
-.brand-launch-title{font-size:clamp(20px,5.6vw,27px);font-weight:650;letter-spacing:-.65px;line-height:1.2}
-.brand-launch-title em{font-style:normal;color:#acb3fa}
-.brand-launch-publisher{position:absolute;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:clamp(112px,38vw,155px);height:auto;display:block}
-@media(max-height:400px){.brand-launch-center{gap:4px;transform:translateY(-10%)}.brand-launch-center img{width:88px}.brand-launch-title{font-size:20px}.brand-launch-publisher{width:96px;bottom:6px}}
+/* Responsive launch lockup. Native splash uses the same slate base; no timed delay. */
+.brand-launch{position:fixed;inset:0;z-index:35;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 50% 40%,#252d3b 0%,#1d232e 62%);color:#f4f4fa;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.brand-launch-center{display:flex;flex-direction:column;align-items:center;gap:22px;max-width:90%;transform:translateY(-13%)}
+.brand-launch-center img{display:block;width:clamp(120px,54vw,208px);height:auto;aspect-ratio:1;object-fit:contain}
+.brand-launch-title{font-size:clamp(26px,8.5vw,36px);font-weight:650;letter-spacing:-.7px;line-height:1.2}
+.brand-launch-title em{font-style:normal;color:#aab7ec}
+.brand-launch-publisher{position:absolute;bottom:max(9%,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:clamp(12px,4vw,16px);font-weight:500;letter-spacing:-.25px}
+.brand-launch-publisher svg{width:46px;height:30px;flex:none}
+.publisher-muted{color:#b8bfce}
+@media(max-height:500px){.brand-launch-center{gap:9px;transform:translateY(-8%)}.brand-launch-center img{width:clamp(88px,29vh,132px)}.brand-launch-title{font-size:23px}.brand-launch-publisher{bottom:8px;font-size:12px}.brand-launch-publisher svg{width:32px;height:21px}}

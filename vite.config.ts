@@ -12,6 +12,7 @@ function offline(): Plugin {
         "./index.html",
         "./manifest.webmanifest",
         "./brand/launch.css",
+        "./brand/launch-mark.svg",
         "./brand/app-icon.webp",
         "./brand/publisher.webp",
         "./brand/icon-192.png",

@@ -29,7 +29,7 @@ These are genuine browser captures of the current application, using editable sa
 
 ## Getting started
 
-1. Download the latest test APK from [Releases](https://github.com/DarkOrbitWeaver/lolichan3d/releases). Android 8.0 or newer and a current Android System WebView are required.
+1. Install the latest signed test APK from the developer, or download it from [Releases](https://github.com/DarkOrbitWeaver/lolichan3d/releases) once an APK has been attached. You can also build from source. Android 8.0 or newer and a current Android System WebView are required.
 2. Open the APK on your phone. Android may ask you to allow installation from the application you opened it with.
 3. Start sketching, or tap the project-library icon to create a model project or import an existing artwork.
 4. Use the profile button in the bottom dock if you prefer larger or more precise controls.
@@ -39,6 +39,14 @@ The app saves artwork locally. Use **Project library → Export current artwork 
 ## Your artwork stays yours
 
 The bundled Android app requests no Internet permission. Native checksummed storage retains three recent revisions; interrupted strokes can be recovered when journaled data is available. You can open earlier versions as separate copies. Keep external backups for protection against uninstalling, clearing app data or losing your device. See [recovery and storage](docs/RELIABILITY.md) for details and limits.
+
+## Credits
+
+Developed by **DarkOrbitWeaver**. Special thanks to **Moreno lkfat**.
+
+[♡ Support the project on Ko-fi](https://ko-fi.com/darkorbitweaver) — entirely optional.
+
+The in-app About screen is available from the project library. [Launch preview](docs/media/release-launch.png) · [About preview](docs/media/release-about.png)
 
 ## Development
 

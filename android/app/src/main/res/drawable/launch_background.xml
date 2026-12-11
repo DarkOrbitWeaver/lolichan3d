@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@android:color/black"/>
-    <item android:gravity="center" android:drawable="@drawable/splash_icon"/>
-    <item android:gravity="bottom|center_horizontal" android:bottom="32dp" android:drawable="@drawable/splash_brand"/>
+    <item android:drawable="@color/launch_slate"/>
+    <item android:gravity="center" android:drawable="@drawable/launch_system_icon"/>
+    <item android:gravity="bottom|center_horizontal" android:bottom="32dp" android:drawable="@drawable/launch_system_brand"/>
 </layer-list>

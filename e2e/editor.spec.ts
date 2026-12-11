@@ -578,3 +578,147 @@ test("failed checkpoint write leaves previous artwork and exposes retry", async 
   await saved(page);
   expect((await backup(page)).doc).toEqual(original);
 });
+
+test("real launch assets, optional credits, support link and permanent dismissal", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  // Capture the real boot markup before the app executes, without adding a delay to production.
+  await page.route(/\/assets\/index-[^/]+\.js$/, (route) => route.abort());
+  await page.goto("/");
+  const splash = page.locator(".brand-launch");
+  await expect(splash).toBeVisible();
+  await expect(splash.locator("img")).toHaveJSProperty("complete", true);
+  expect(
+    await splash
+      .locator("img")
+      .evaluate((image: HTMLImageElement) => image.naturalWidth),
+  ).toBeGreaterThan(0);
+  expect(
+    await splash.evaluate((el) => getComputedStyle(el).backgroundImage),
+  ).toContain("radial-gradient");
+  await page.screenshot({ path: "test-results/release-launch.png" });
+  await page.unroute(/\/assets\/index-[^/]+\.js$/);
+  await page.reload();
+  await saved(page);
+  await expect(
+    page.getByRole("complementary", { name: "About and support" }),
+  ).toHaveCount(0);
+  await gallery(page);
+  await expect(
+    page.getByRole("complementary", { name: "About and support" }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Don't show again", exact: true })
+    .click();
+  await expect(
+    page.getByRole("complementary", { name: "About and support" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "About Lolichan3D" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Developer", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("DarkOrbitWeaver", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Contributors", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Moreno lkfat", { exact: true })).toBeVisible();
+  await expect(page.getByText("Special thanks", { exact: true })).toBeVisible();
+  const link = page.getByRole("link", { name: "Support on Ko-fi" });
+  await expect(link).toHaveAttribute(
+    "href",
+    "https://ko-fi.com/darkorbitweaver",
+  );
+  await expect(link).toHaveAttribute("target", "_blank");
+  // Exercise actual navigation; intercept the destination to avoid an external payment-site request.
+  await page
+    .context()
+    .route("https://ko-fi.com/darkorbitweaver", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: "<title>Support link test</title>",
+      }),
+    );
+  const popupPromise = page.waitForEvent("popup");
+  await link.click();
+  const popup = await popupPromise;
+  await popup.waitForURL("https://ko-fi.com/darkorbitweaver");
+  await popup.close();
+  await page.screenshot({ path: "test-results/release-about.png" });
+  await page.getByRole("button", { name: "Back to projects" }).click();
+  await closeGallery(page);
+  await page.reload();
+  await saved(page);
+  await gallery(page);
+  await expect(
+    page.getByRole("complementary", { name: "About and support" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "About Lolichan3D" }).click();
+  await expect(page.getByText("Moreno lkfat", { exact: true })).toBeVisible();
+  await closeGallery(page);
+  expect(errors).toEqual([]);
+});
+
+test("extended finger drawing, rotation, malformed backup rejection and independent recovery", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  await page.goto("/");
+  await saved(page);
+  const c = await center(page);
+  for (let n = 0; n < 18; n++) {
+    await draw(
+      page,
+      Array.from(
+        { length: 18 },
+        (_, i) =>
+          [c.x - 34 + i * 4, c.y - 48 + n * 5 + Math.sin(i / 2 + n) * 7] as [
+            number,
+            number,
+          ],
+      ),
+    );
+    await saved(page);
+  }
+  const original = await backup(page);
+  expect(original.doc.objects[0].layers[0].dabs.length).toBeGreaterThan(200);
+  await page.setViewportSize({ width: 640, height: 360 });
+  await saved(page);
+  await expect(
+    page.getByRole("button", { name: "Project library", exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    640,
+  );
+  await page.setViewportSize({ width: 320, height: 640 });
+  await saved(page);
+  expect((await backup(page)).doc).toEqual(original.doc);
+  await page
+    .locator("input[accept='.loli3d']")
+    .setInputFiles({
+      name: "broken.loli3d",
+      mimeType: "application/json",
+      buffer: Buffer.from("{broken"),
+    });
+  await expect(page.locator(".toast")).toBeVisible();
+  await expect(page.locator(".busy-overlay")).toHaveCount(0);
+  expect((await backup(page)).doc).toEqual(original.doc);
+  await page.reload();
+  await saved(page);
+  expect((await backup(page)).doc).toEqual(original.doc);
+  await page
+    .locator("input[accept='.loli3d']")
+    .setInputFiles({
+      name: "restored.loli3d",
+      mimeType: "application/json",
+      buffer: original.bytes,
+    });
+  await saved(page);
+  expect((await backup(page)).doc).toEqual(original.doc);
+  await gallery(page);
+  await expect(page.locator(".project-card")).toHaveCount(2);
+  await closeGallery(page);
+});
