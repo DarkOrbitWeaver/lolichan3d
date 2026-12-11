@@ -16,3 +16,6 @@ One-finger operation, optional assisted controls, responsive portrait/landscape,
 10. Release: measure actual target hardware (provisional 2–3 GB RAM Android 10+ WebGL2). Aim for 30 FPS, <50 ms stroke response, <15 MB APK; not guaranteed. Verify independent viewer export, context loss and storage recovery.
 
 Use lazy modules, bounded resource caches and on-demand render. Do not advertise a feature as complete until it is exercised end to end.
+
+## v0.2.0 checkpoint (2026-12-11)
+Canvas-first UI overhaul, transparent spatial canvases, precision outline shapes, direct transforms, separate local project library/migration, custom color picker, focus mode and native APK build/install are complete for the verified browser/compilation scope. See MOBILE_UX.md and DEVELOPMENT_HANDOFF.md for evidence and outstanding real-device checks. Remaining high-priority work: individual stroke selection/transforms, reference image planes, camera bookmarks/animation, seam-aware paint, sparse caches, sculpting, advanced geometry/layers and physical accessibility/usability testing. Existing Android tools must be retained for development.

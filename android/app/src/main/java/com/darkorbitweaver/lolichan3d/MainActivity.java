@@ -122,9 +122,10 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() { if (web != null) web.onPause(); super.onPause(); }
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
     @Override public void onBackPressed() {
-        new AlertDialog.Builder(this).setTitle("Leave the editor?")
-            .setMessage("Your current workspace is saved locally. Export a backup for important artwork.")
-            .setNegativeButton("Stay", null).setPositiveButton("Leave", (d,w) -> finish()).show();
+        if (web == null) { finish(); return; }
+        web.evaluateJavascript("typeof window.LolichanBack === 'function' && window.LolichanBack()", result -> {
+            if (!"true".equals(result)) finish();
+        });
     }
     @Override protected void onDestroy() {
         cancelChooser();

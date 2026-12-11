@@ -1,12 +1,13 @@
 import * as T from "three";
 import type { Dab, Model, Shape } from "../core/document";
 export const RES = 1024;
-function surface() {
+function surface(res = RES) {
   const c = document.createElement("canvas");
-  c.width = c.height = RES;
+  c.width = c.height = res;
   return c;
 }
 export function stamp(ctx: CanvasRenderingContext2D, d: Dab, shape: Shape) {
+  const RES = ctx.canvas.width;
   const x = d.u * RES,
     y = (1 - d.v) * RES,
     r = d.size * RES;
@@ -48,17 +49,19 @@ interface LayerCache {
   preview: Dab[];
 }
 export class PaintSurface {
-  readonly canvas = surface();
-  readonly texture = new T.CanvasTexture(this.canvas);
+  readonly canvas: HTMLCanvasElement;
+  readonly texture: T.CanvasTexture;
   private layers = new Map<string, LayerCache>();
   private dirty = true;
-  constructor() {
+  constructor(readonly resolution = RES) {
+    this.canvas = surface(resolution);
+    this.texture = new T.CanvasTexture(this.canvas);
     this.texture.colorSpace = T.SRGBColorSpace;
     this.texture.minFilter = T.LinearFilter;
     this.texture.generateMipmaps = false;
   }
   private make(): LayerCache {
-    return { canvas: surface(), committed: [], preview: [] };
+    return { canvas: surface(this.resolution), committed: [], preview: [] };
   }
   rebuild(o: Model) {
     this.layers.clear();
@@ -110,8 +113,12 @@ export class PaintSurface {
     this.dirty = false;
     const ctx = this.canvas.getContext("2d")!;
     ctx.globalAlpha = 1;
-    ctx.fillStyle = o.color;
-    ctx.fillRect(0, 0, RES, RES);
+    const RES = this.resolution;
+    ctx.clearRect(0, 0, RES, RES);
+    if (o.shape !== "sketch") {
+      ctx.fillStyle = o.color;
+      ctx.fillRect(0, 0, RES, RES);
+    }
     for (const l of o.layers) {
       const c = this.layers.get(l.id);
       if (l.visible && c) {

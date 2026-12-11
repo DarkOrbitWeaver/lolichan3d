@@ -1,7 +1,15 @@
 import { validateMesh, MAX_VERTICES, type MeshData } from "./mesh-data";
 export type Vec3 = [number, number, number];
 export type Shape =
-  "sphere" | "cube" | "cylinder" | "cone" | "torus" | "plane" | "bowl" | "mesh";
+  | "sphere"
+  | "cube"
+  | "cylinder"
+  | "cone"
+  | "torus"
+  | "plane"
+  | "sketch"
+  | "bowl"
+  | "mesh";
 export interface Dab {
   u: number;
   v: number;
@@ -60,6 +68,14 @@ export function model(shape: Shape): Model {
 export function fresh(): Project {
   return { version: 1, name: "Untitled artwork", objects: [model("sphere")] };
 }
+export function freshSketch(aspect = 1): Project {
+  const canvas = model("sketch");
+  canvas.name = "Canvas 1";
+  const extent = Math.min(45, 2.15 * Math.max(1, aspect));
+  canvas.scale = [extent, extent, extent];
+  canvas.layers[0].name = "Ink";
+  return { version: 1, name: "Untitled sketch", objects: [canvas] };
+}
 export function validate(value: unknown): Project {
   const p = value as Project;
   const finite = (v: unknown) => typeof v === "number" && Number.isFinite(v);
@@ -92,6 +108,7 @@ export function validate(value: unknown): Project {
         "cone",
         "torus",
         "plane",
+        "sketch",
         "bowl",
         "mesh",
       ].includes(o.shape) ||

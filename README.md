@@ -1,10 +1,21 @@
-# Lolichan3D
+# Lolichan3D — v0.2.0
 
-A mobile-first, offline creative 3D editor for finger drawing, surface painting, spatial drawing and shape editing. One shared TypeScript/Preact/Three.js codebase, with an Android System WebView shell. No backend, account or paid service is required.
+A mobile-first offline creative 3D editor for spatial sketching, surface painting and shape editing. One shared TypeScript/Preact/Three.js codebase and a minimal Android WebView shell. No backend, account or paid service.
 
-## Try it locally
+## Quick start
 
-On the original RAMCA sandbox, double-click **Start.cmd**. The project-local Node toolchain is supported. Elsewhere install Node.js 22.12+ and run:
+- **Sketch:** start a blank sketch from the project library. Draw on the empty paper, use the brush, eraser, straight line, rectangle or ellipse. Drag a shape or tap two endpoints. Add a transparent canvas in front of/behind the current view, orbit, then draw on the new canvas.
+- **Paint:** select a solid model and paint its UV-mapped surface. Import self-contained GLB or OBJ from the project library or Shapes panel.
+- **View:** one finger orbits/pans in View mode. Two fingers pan and pinch in any mode; a second finger cancels the tentative stroke or transform. Buttons provide single-finger alternatives.
+- **Shape:** add primitives, select objects, drag to move/rotate/scale, or use exact axis controls. Layers and Objects live on the opposite rail.
+- **Inside:** toggle a temporary cutaway to paint actual internal surfaces of hollow geometry.
+- **Focus:** maximize artwork with only undo/redo/exit controls.
+- **Projects:** tap the four-square icon or title. Independent local projects autosave; creating a new project does not replace the old one. Export editable .loli3d backup, open backup as a new project, export GLB or save PNG. The current project thumbnail is captured on opening the library.
+- **Preferences:** larger assisted controls, left/right rail placement, light/dark paper, grid and economy rendering. Settings persist locally. Color selection is in-app, with palette/RGB/hex controls.
+
+## Development
+
+On the original sandbox, double-click Start.cmd or Build.cmd. Elsewhere use Node 22.12+:
 
 ```sh
 npm ci
@@ -14,29 +25,16 @@ npm run build
 npm run test:e2e
 ```
 
-The production website is in `dist/`. Serve it over HTTPS (or localhost); the service worker caches the built assets after the first visit. Use `npm run preview` to test the production build locally.
+Production web assets are in dist/. Serve over HTTPS or localhost; the service worker caches them after the initial visit.
 
-## Implemented foundation
+## Android
 
-- Touch-first Draw, View, Shape and Inside modes; no mandatory multitouch.
-- Sphere, cube, cylinder, cone, torus, drawing plane and a genuinely hollow bowl.
-- Surface painting/erasing, colors, size, opacity, stabilization and per-object paint layers with visibility, locks, opacity, reordering and deletion.
-- Object selection, creation, duplication, deletion, visibility, color and numeric transformations; camera orbit, pan, zoom and focus.
-- Cutaway rendering and clipping-aware surface picking.
-- Self-contained GLB and OBJ geometry import; GLB export; versioned editable `.loli3d` JSON project export/import and IndexedDB recovery.
-- Bounded undo/redo, on-demand rendering, lazy import/export modules and cached paint layers.
-- Offline PWA assets and an Android WebView project with SAF import/export and no Internet permission.
+The original sandbox retains checksum-verified portable JDK 17, Gradle 8.9, Android SDK 35, build-tools 34/35 and ADB under .tools/android-build. BuildAndroid.cmd invokes scripts/BuildAndroid.ps1, automatically handles Windows long-path drive mapping, builds web assets, verifies APK signatures and copies the result to release/. Use the PowerShell script with -Install to install on exactly one authorized device, or -SkipWeb only after a fresh verified web build.
 
-## Android build
+Current test APK: release/Lolichan3D-0.2.0-debug.apk. It has no Internet permission and uses the existing local debug signing key in .tools/android-signing/debug.keystore for compatible updates. Keep the key private and out of Git. Do not remove the toolchain/caches during active development. Production signing is a future release task.
 
-Requires JDK 17, Android SDK platform 35, build-tools 35.0.0 (AGP may additionally request 34.0.0), Gradle 8.9, and the web build. Run `BuildAndroid.cmd` on Windows or `gradle -p android :app:assembleDebug --no-daemon` after building the web app. The script copies the APK into ignored `release/`; direct Gradle output is `android/app/build/outputs/apk/debug/app-debug.apk`.
+## Current limitations
 
-A local debug APK was successfully built, signed, installed and launched on a Galaxy A52 running Android 14. The retained artifact in the original sandbox is `release/Lolichan3D-0.1.0-debug.apk`. It is 1,378,058 bytes. A temporary portable Android toolchain was removed after testing; provision it again to rebuild. On Windows, use a short temporary drive mapping if long workspace paths break the SDK manager or Gradle; Android SDK manager 19.0 was verified.
+Spatial sketching uses transparent, movable drawing planes with saved brush marks, not unrestricted volumetric strokes or a full vector scene editor. Canvas texture resolution is adaptive, not infinitely sharp. Surface painting is still UV-based; automatic UV unwrap, seam-aware projection, full imported material preservation, advanced sculpting, mesh topology and boolean editing, true spatial ribbons, stroke-level transforms, image reference import, camera bookmarks and animation remain on the roadmap. Native v0.2.0 compilation/signature/installation are verified; full native interaction and low-end target-phone profiling still require real-device testing.
 
-A project-local debug key at `.tools/android-signing/debug.keystore`, if present, is used for compatible debug updates. Keep it private, backed up and out of Git. CI and fresh clones without this key use their own debug signing. Debug APKs are for testing, not a production signing/update strategy. Native painting, SAF file operations and phone performance still need end-to-end verification.
-
-## Known limitations
-
-This is v0.1.0, not the finished product. Painting is UV-based, not a fully projected seam-aware brush engine. Imported materials are simplified; UV-less meshes cannot yet be painted. Model editing is static and transform-based: sculpting, mesh topology editing, boolean operations, advanced masks/blending, true spatial ribbons, project gallery, automatic UV generation and additional accessibility tools remain on the roadmap. The production web build and Android startup are verified; full native interaction and target-phone performance require separate checks.
-
-See `docs/ROADMAP.md`, `docs/ENGINEERING.md`, `docs/ARCHITECTURE.md` and `docs/DEVELOPMENT_HANDOFF.md`.
+See docs/ARCHITECTURE.md, docs/MOBILE_UX.md, docs/ROADMAP.md, docs/ENGINEERING.md and docs/DEVELOPMENT_HANDOFF.md.

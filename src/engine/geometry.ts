@@ -33,6 +33,7 @@ export function geometry(o: Model): T.BufferGeometry {
       return atlas(new T.ConeGeometry(1, 1.9, 48), 2, 1);
     case "torus":
       return new T.TorusGeometry(0.8, 0.28, 24, 64);
+    case "sketch":
     case "plane":
       return new T.PlaneGeometry(2, 2);
     case "bowl":

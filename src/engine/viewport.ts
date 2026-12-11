@@ -1,16 +1,27 @@
 import * as T from "three";
 import { geometry } from "./geometry";
 import { PaintSurface } from "./paint";
-import type { Dab, Model, Project } from "../core/document";
-export type Mode = "draw" | "view" | "shape" | "inside";
+import {
+  model,
+  type Dab,
+  type Model,
+  type Project,
+  type Vec3,
+} from "../core/document";
+import { shapePath, type DrawingTool, type Point } from "./stroke-path";
+
+export type Mode = "sketch" | "draw" | "view" | "shape" | "inside";
 export interface Brush {
   color: string;
   size: number;
   opacity: number;
-  erase: boolean;
   smoothing: number;
+  tool: DrawingTool;
 }
+export type TransformTool = "select" | "move" | "rotate" | "scale";
+export type TransformValues = Pick<Model, "position" | "rotation" | "scale">;
 export interface InputState {
+  transformTool: TransformTool;
   mode: Mode;
   selected: string;
   layer: string;
@@ -18,37 +29,58 @@ export interface InputState {
   pan: boolean;
   clip: number | null;
   assist: boolean;
+  paper: boolean;
+  grid: boolean;
+  eco: boolean;
+}
+type SurfaceMaterial = T.MeshStandardMaterial | T.MeshBasicMaterial;
+interface Entry {
+  mesh: T.Mesh<T.BufferGeometry, SurfaceMaterial>;
+  paint: PaintSurface;
+  model: Model;
+}
+export interface Guide {
+  tool: DrawingTool;
+  start: Point;
+  end: Point;
 }
 export class Viewport {
   readonly scene = new T.Scene();
   readonly group = new T.Group();
-  readonly camera = new T.PerspectiveCamera(38, 1, 0.05, 100);
+  readonly camera = new T.PerspectiveCamera(38, 1, 0.05, 160);
   private renderer: T.WebGLRenderer;
   private resize: ResizeObserver;
-  private entries = new Map<
-    string,
-    {
-      mesh: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>;
-      paint: PaintSurface;
-      model: Model;
-    }
-  >();
+  private grid: T.GridHelper;
+  private entries = new Map<string, Entry>();
   private ray = new T.Raycaster();
   private target = new T.Vector3();
-  private orbit = new T.Spherical(4.7, 1.15, 0.7);
+  private orbit = new T.Spherical(4.7, Math.PI / 2, 0);
   private raf = 0;
   private pointer: number | null = null;
-  private last: [number, number] = [0, 0];
-  private filtered: [number, number] = [0, 0];
+  private contacts = new Map<number, Point>();
+  private gesturing = false;
+  private last: Point = [0, 0];
+  private filtered: Point = [0, 0];
+  private start: Point = [0, 0];
   private stroke: Dab[] = [];
   private strokeTarget: { object: string; layer: string } | null = null;
-  private plane = new T.Plane(new T.Vector3(-1, 0, 0), 0);
+  private anchor: { point: Point; key: string } | null = null;
+  private clipPlane = new T.Plane(new T.Vector3(-1, 0, 0), 0);
+  private strokeBrush: Brush | null = null;
+  private dragging: {
+    entry: Entry;
+    tool: Exclude<TransformTool, "select">;
+    changed: boolean;
+  } | null = null;
+
   constructor(
     private canvas: HTMLCanvasElement,
     private state: () => InputState,
     private onStroke: (o: string, l: string, d: Dab[]) => boolean,
     private onSelect: (o: string) => void,
     private onStatus: (s: string) => void,
+    private onGuide: (guide: Guide | null) => void,
+    private onTransform: (id: string, values: TransformValues) => boolean,
   ) {
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -58,14 +90,13 @@ export class Viewport {
     });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     this.renderer.localClippingEnabled = true;
-    this.scene.background = new T.Color("#262b36");
-    this.scene.add(this.group, new T.HemisphereLight(0xe4eeff, 0x646477, 2));
+    this.scene.add(this.group, new T.HemisphereLight(0xf1f5ff, 0x69717d, 2.1));
     const key = new T.DirectionalLight(0xffffff, 2.1);
     key.position.set(3, 5, 4);
     this.scene.add(key);
-    const grid = new T.GridHelper(12, 24, 0x505b70, 0x3a414f);
-    grid.position.y = -1.05;
-    this.scene.add(grid);
+    this.grid = new T.GridHelper(20, 40, 0x95a3b2, 0xb7bdc6);
+    this.grid.position.y = -1.05;
+    this.scene.add(this.grid);
     this.resize = new ResizeObserver(() => {
       const w = canvas.clientWidth,
         h = canvas.clientHeight;
@@ -84,11 +115,32 @@ export class Viewport {
     canvas.addEventListener("lostpointercapture", this.cancel);
     canvas.addEventListener("wheel", this.wheel, { passive: false });
     canvas.addEventListener("webglcontextlost", this.lost);
+    canvas.addEventListener("webglcontextrestored", this.restored);
   }
   private lost = (e: Event) => {
     e.preventDefault();
-    this.onStatus("Graphics context lost. Save or reload to recover.");
+    this.cancelInteraction();
+    this.onStatus("Graphics paused. Restoring your artwork…");
   };
+  private restored = () => {
+    for (const e of this.entries.values()) e.paint.rebuild(e.model);
+    this.invalidate();
+  };
+  private makeMaterial(o: Model, p: PaintSurface): SurfaceMaterial {
+    if (o.shape === "sketch")
+      return new T.MeshBasicMaterial({
+        map: p.texture,
+        transparent: true,
+        alphaTest: 0.02,
+        depthWrite: false,
+        side: T.DoubleSide,
+      });
+    return new T.MeshStandardMaterial({
+      map: p.texture,
+      roughness: 0.72,
+      side: T.DoubleSide,
+    });
+  }
   sync(project: Project) {
     const keep = new Set(project.objects.map((o) => o.id));
     for (const [id, e] of this.entries)
@@ -99,29 +151,41 @@ export class Viewport {
         e.paint.dispose();
         this.entries.delete(id);
       }
+    const sketchSlots = project.objects
+      .filter((o) => o.shape === "sketch")
+      .reduce((n, o) => n + 1 + o.layers.length, 0);
     for (const o of project.objects) {
+      const resolution =
+        o.shape === "sketch" && sketchSlots <= 6 && !this.state().eco
+          ? 2048
+          : 1024;
       let e = this.entries.get(o.id);
       if (!e) {
-        const paint = new PaintSurface();
-        const mesh = new T.Mesh(
-          geometry(o),
-          new T.MeshStandardMaterial({
-            map: paint.texture,
-            roughness: 0.72,
-            side: T.DoubleSide,
-          }),
-        );
+        const paint = new PaintSurface(resolution);
+        const mesh = new T.Mesh(geometry(o), this.makeMaterial(o, paint));
         mesh.userData.id = o.id;
         this.group.add(mesh);
         e = { mesh, paint, model: o };
         this.entries.set(o.id, e);
         paint.rebuild(o);
-      } else if (e.model !== o) {
+      } else if (e.paint.resolution !== resolution) {
+        e.paint.dispose();
+        e.paint = new PaintSurface(resolution);
+        e.mesh.material.map = e.paint.texture;
+        e.mesh.material.needsUpdate = true;
+        e.paint.rebuild(o);
+      }
+      if (e.model !== o) {
         if (e.model.geometry !== o.geometry || e.model.shape !== o.shape) {
+          const next = geometry(o);
           e.mesh.geometry.dispose();
-          e.mesh.geometry = geometry(o);
+          e.mesh.geometry = next;
         }
-        if (e.model.layers !== o.layers || e.model.color !== o.color)
+        if (e.model.shape !== o.shape) {
+          e.mesh.material.dispose();
+          e.mesh.material = this.makeMaterial(o, e.paint);
+          e.paint.rebuild(o);
+        } else if (e.model.layers !== o.layers || e.model.color !== o.color)
           e.paint.sync(o);
         e.model = o;
       }
@@ -134,23 +198,57 @@ export class Viewport {
     this.group.updateMatrixWorld(true);
     this.invalidate();
   }
+  thumbnail(): string {
+    this.renderFrame();
+    const c = document.createElement("canvas");
+    c.width = 192;
+    c.height = 144;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = this.state().paper ? "#f4f3ef" : "#222833";
+    ctx.fillRect(0, 0, c.width, c.height);
+    const scale = Math.min(
+      c.width / this.canvas.width,
+      c.height / this.canvas.height,
+    );
+    const w = this.canvas.width * scale,
+      h = this.canvas.height * scale;
+    ctx.drawImage(this.canvas, (c.width - w) / 2, (c.height - h) / 2, w, h);
+    return c.toDataURL("image/jpeg", 0.78);
+  }
+  private renderFrame() {
+    const s = this.state();
+    const ratio = Math.min(devicePixelRatio, s.eco ? 1 : 1.75);
+    if (this.renderer.getPixelRatio() !== ratio)
+      this.renderer.setPixelRatio(ratio);
+    this.scene.background = new T.Color(s.paper ? "#f4f3ef" : "#222833");
+    this.grid.visible = s.grid;
+    this.clipPlane.constant = s.clip ?? 0;
+    for (const e of this.entries.values()) {
+      e.paint.compose(e.model);
+      const mat = e.mesh.material,
+        planes = s.clip === null ? [] : [this.clipPlane];
+      if (mat.clippingPlanes?.length !== planes.length) {
+        mat.clippingPlanes = planes;
+        mat.needsUpdate = true;
+      }
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
   invalidate() {
     if (!this.raf)
       this.raf = requestAnimationFrame(() => {
         this.raf = 0;
-        const clip = this.state().clip;
-        this.plane.constant = clip ?? 0;
-        for (const e of this.entries.values()) {
-          e.paint.compose(e.model);
-          const mat = e.mesh.material;
-          const planes = clip === null ? [] : [this.plane];
-          if (mat.clippingPlanes?.length !== planes.length) {
-            mat.clippingPlanes = planes;
-            mat.needsUpdate = true;
-          }
-        }
-        this.renderer.render(this.scene, this.camera);
+        this.renderFrame();
       });
+  }
+  capture(): Promise<Blob> {
+    this.renderFrame();
+    return new Promise((resolve, reject) =>
+      this.canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(Error("Image export failed."))),
+        "image/png",
+      ),
+    );
   }
   private updateCamera() {
     this.camera.position.setFromSpherical(this.orbit).add(this.target);
@@ -159,10 +257,12 @@ export class Viewport {
     this.invalidate();
   }
   zoom(f: number) {
-    this.orbit.radius = T.MathUtils.clamp(this.orbit.radius * f, 0.35, 45);
+    this.cancelGuide();
+    this.orbit.radius = T.MathUtils.clamp(this.orbit.radius * f, 0.35, 65);
     this.updateCamera();
   }
   rotate(dx: number, dy: number) {
+    this.cancelGuide();
     this.orbit.theta += dx;
     this.orbit.phi = T.MathUtils.clamp(
       this.orbit.phi + dy,
@@ -171,23 +271,87 @@ export class Viewport {
     );
     this.updateCamera();
   }
+  pan(dx: number, dy: number) {
+    this.cancelGuide();
+    const right = new T.Vector3().setFromMatrixColumn(
+        this.camera.matrixWorld,
+        0,
+      ),
+      up = new T.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+    const scale =
+      (2 *
+        this.orbit.radius *
+        Math.tan(T.MathUtils.degToRad(this.camera.fov / 2))) /
+      Math.max(1, this.canvas.clientHeight);
+    this.target
+      .addScaledVector(right, -dx * scale)
+      .addScaledVector(up, dy * scale);
+    this.updateCamera();
+  }
+  home(sketch = false) {
+    this.cancelGuide();
+    this.target.set(0, 0, 0);
+    this.orbit.set(4.7, sketch ? Math.PI / 2 : 1.15, sketch ? 0 : 0.7);
+    this.updateCamera();
+  }
   focus(id: string) {
-    const entry = this.entries.get(id);
-    if (!entry) return;
-    entry.mesh.updateMatrixWorld(true);
-    const box = new T.Box3().setFromObject(entry.mesh);
+    this.cancelGuide();
+    const e = this.entries.get(id);
+    if (!e) return;
+    const box = new T.Box3().setFromObject(e.mesh);
     if (box.isEmpty()) return;
     box.getCenter(this.target);
-    const size = box.getSize(new T.Vector3()).length();
-    this.orbit.radius = T.MathUtils.clamp(size * 1.65, 0.5, 45);
+    if (e.model.shape === "sketch") {
+      this.faceCanvas(id);
+      return;
+    }
+    this.orbit.radius = T.MathUtils.clamp(
+      (box.getSize(new T.Vector3()).length() * 1.5) /
+        Math.min(1, this.camera.aspect),
+      0.5,
+      65,
+    );
     this.updateCamera();
   }
-  home() {
-    this.target.set(0, 0, 0);
-    this.orbit.set(4.7, 1.15, 0.7);
+  faceCanvas(id: string) {
+    this.cancelGuide();
+    const e = this.entries.get(id);
+    if (!e || e.model.shape !== "sketch") return;
+    const normal = new T.Vector3(0, 0, 1).applyQuaternion(e.mesh.quaternion);
+    this.target.copy(e.mesh.position);
+    const distance = Math.max(0.7, Math.min(45, e.model.scale[1] * 1.65));
+    this.orbit.setFromVector3(normal.multiplyScalar(distance));
+    this.orbit.phi = T.MathUtils.clamp(this.orbit.phi, 0.05, Math.PI - 0.05);
     this.updateCamera();
   }
-  private hit(x: number, y: number) {
+  createCanvas(depth: number): Model {
+    const o = model("sketch");
+    const forward = this.camera.getWorldDirection(new T.Vector3());
+    const distance = T.MathUtils.clamp(this.orbit.radius + depth, 0.65, 45);
+    o.position = this.camera.position
+      .clone()
+      .addScaledVector(forward, distance)
+      .toArray() as Vec3;
+    const euler = new T.Euler().setFromQuaternion(this.camera.quaternion);
+    o.rotation = [euler.x, euler.y, euler.z];
+    const extent = Math.max(
+      1,
+      Math.min(
+        45,
+        distance *
+          Math.tan(T.MathUtils.degToRad(this.camera.fov / 2)) *
+          Math.max(
+            1,
+            this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight),
+          ) *
+          1.45,
+      ),
+    );
+    o.scale = [extent, extent, extent];
+    o.layers[0].name = "Ink";
+    return o;
+  }
+  private setupRay(x: number, y: number) {
     const r = this.canvas.getBoundingClientRect();
     this.ray.setFromCamera(
       new T.Vector2(
@@ -196,128 +360,303 @@ export class Viewport {
       ),
       this.camera,
     );
-    const clip = this.state().clip;
+  }
+  private hit(x: number, y: number, canvasId?: string) {
+    this.setupRay(x, y);
+    const s = this.state();
+    if (canvasId) {
+      const e = this.entries.get(canvasId);
+      return e?.mesh.visible
+        ? this.ray.intersectObject(e.mesh, false)[0]
+        : undefined;
+    }
     return this.ray
       .intersectObjects(this.group.children, false)
       .find(
-        (h) => h.object.visible && (clip === null || h.point.x <= clip + 1e-5),
+        (h) =>
+          h.object.visible &&
+          this.entries.get(h.object.userData.id)?.model.shape !== "sketch" &&
+          (s.clip === null || h.point.x <= s.clip + 1e-5),
       );
   }
   private paintAt(x: number, y: number) {
-    const s = this.state(),
-      hit = this.hit(x, y);
-    if (
-      !hit ||
-      !this.strokeTarget ||
-      hit.object.userData.id !== this.strokeTarget.object ||
-      !hit.uv
-    )
-      return;
-    const e = this.entries.get(this.strokeTarget.object);
-    if (!e) return;
-    const brush = s.brush;
+    const t = this.strokeTarget,
+      b = this.strokeBrush;
+    if (!t || !b || this.stroke.length >= 10000) return;
+    const entry = this.entries.get(t.object);
+    if (!entry) return;
+    const sketch = entry.model.shape === "sketch";
+    const hit = this.hit(x, y, sketch ? t.object : undefined);
+    if (!hit || hit.object.userData.id !== t.object || !hit.uv) return;
+    // Sketch brush diameter is expressed in screen pixels and converted to UV
+    // radius at the hit depth; this keeps the finger brush usable after zooming.
+    const span =
+      2 * hit.distance * Math.tan(T.MathUtils.degToRad(this.camera.fov / 2));
+    const radius = sketch
+      ? (b.size * span) /
+        (4 * Math.max(1, this.canvas.clientHeight) * entry.model.scale[1])
+      : b.size / 1024;
     const d: Dab = {
       u: T.MathUtils.clamp(hit.uv.x, 0, 1),
       v: T.MathUtils.clamp(hit.uv.y, 0, 1),
-      size: brush.size / 1024,
-      color: brush.color,
-      opacity: brush.opacity,
-      erase: brush.erase,
+      size: T.MathUtils.clamp(radius, 0.0004, 0.25),
+      color: b.color,
+      opacity: b.opacity,
+      erase: b.tool === "erase",
     };
-    if (this.stroke.length >= 10000) return;
     this.stroke.push(d);
-    e.paint.dab(e.model, this.strokeTarget.layer, d);
+    entry.paint.dab(entry.model, t.layer, d);
     this.invalidate();
   }
+  private segment(a: Point, b: Point) {
+    const spacing = Math.max(1, (this.strokeBrush?.size ?? 5) * 0.24);
+    const count = Math.min(
+      100,
+      Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / spacing)),
+    );
+    for (let i = 1; i <= count; i++)
+      this.paintAt(
+        a[0] + ((b[0] - a[0]) * i) / count,
+        a[1] + ((b[1] - a[1]) * i) / count,
+      );
+  }
+  private guide(tool: DrawingTool, a: Point, b: Point) {
+    const r = this.canvas.getBoundingClientRect();
+    this.onGuide({
+      tool,
+      start: [a[0] - r.left, a[1] - r.top],
+      end: [b[0] - r.left, b[1] - r.top],
+    });
+  }
+  cancelGuide() {
+    this.anchor = null;
+    this.onGuide(null);
+  }
+  cancelInteraction() {
+    this.finish(false);
+    this.contacts.clear();
+    this.gesturing = false;
+    this.cancelGuide();
+  }
   private down = (e: PointerEvent) => {
-    if (this.pointer !== null || e.button !== 0) return;
+    if (e.button !== 0) return;
     e.preventDefault();
-    this.pointer = e.pointerId;
+    const p: Point = [e.clientX, e.clientY];
+    this.contacts.set(e.pointerId, p);
     this.canvas.setPointerCapture(e.pointerId);
-    this.last = this.filtered = [e.clientX, e.clientY];
+    if (this.contacts.size > 1) {
+      this.finish(false);
+      this.cancelGuide();
+      this.gesturing = true;
+      return;
+    }
+    if (this.gesturing) return;
+    this.pointer = e.pointerId;
+    this.start = this.last = this.filtered = p;
     const s = this.state();
-    if (s.mode === "draw" || s.mode === "inside") {
-      const entry = this.entries.get(s.selected),
-        l = entry?.model.layers.find((l) => l.id === s.layer);
-      if (!entry || !l || l.locked || !l.visible) {
-        this.onStatus("Select an unlocked visible paint layer.");
-        return;
+    if (s.mode === "view") return;
+    if (s.mode === "shape") {
+      if (s.transformTool === "select") {
+        const h = this.hit(...p);
+        if (h) this.onSelect(h.object.userData.id);
+      } else {
+        const entry = this.entries.get(s.selected);
+        if (entry?.model.visible)
+          this.dragging = { entry, tool: s.transformTool, changed: false };
+        else this.onStatus("Select a visible object first.");
       }
-      if (!entry.mesh.geometry.attributes.uv) {
-        this.onStatus("This mesh has no UV coordinates.");
-        return;
-      }
-      this.stroke = [];
-      this.strokeTarget = { object: s.selected, layer: s.layer };
-      this.paintAt(e.clientX, e.clientY);
-    } else if (s.mode === "shape") {
-      const h = this.hit(e.clientX, e.clientY);
-      if (h) this.onSelect(h.object.userData.id);
+      return;
+    }
+    const entry = this.entries.get(s.selected),
+      l = entry?.model.layers.find((l) => l.id === s.layer);
+    if (!entry || !entry.model.visible || !l || l.locked || !l.visible) {
+      this.onStatus("Choose a visible, unlocked drawing layer.");
+      return;
+    }
+    if (!entry.mesh.geometry.attributes.uv) {
+      this.onStatus("This model has no paintable UV map.");
+      return;
+    }
+    this.strokeTarget = { object: s.selected, layer: s.layer };
+    this.strokeBrush = { ...s.brush };
+    this.stroke = [];
+    if (s.brush.tool === "brush" || s.brush.tool === "erase") {
+      this.cancelGuide();
+      this.paintAt(...p);
+    } else {
+      const key = s.selected + ":" + s.layer + ":" + s.brush.tool;
+      if (this.anchor?.key !== key) this.cancelGuide();
+      this.guide(s.brush.tool, this.anchor?.point ?? p, p);
     }
   };
   private move = (e: PointerEvent) => {
+    const previous = this.contacts.get(e.pointerId);
+    if (!previous) return;
+    const p: Point = [e.clientX, e.clientY];
+    if (this.gesturing) {
+      const other = [...this.contacts.entries()].find(
+        ([k]) => k !== e.pointerId,
+      )?.[1];
+      this.contacts.set(e.pointerId, p);
+      if (other) {
+        const a = Math.hypot(previous[0] - other[0], previous[1] - other[1]),
+          b = Math.hypot(p[0] - other[0], p[1] - other[1]);
+        if (a > 6 && b > 6) this.zoom(a / b);
+        this.pan((p[0] - previous[0]) / 2, (p[1] - previous[1]) / 2);
+      }
+      return;
+    }
+    this.contacts.set(e.pointerId, p);
     if (e.pointerId !== this.pointer) return;
-    const s = this.state();
-    const dx = e.clientX - this.last[0],
-      dy = e.clientY - this.last[1];
-    this.last = [e.clientX, e.clientY];
+    const s = this.state(),
+      dx = p[0] - this.last[0],
+      dy = p[1] - this.last[1];
+    this.last = p;
     if (s.mode === "view") {
-      if (s.pan) {
+      if (s.pan) this.pan(dx, dy);
+      else
+        this.rotate(
+          -dx * (s.assist ? 0.003 : 0.007),
+          -dy * (s.assist ? 0.003 : 0.007),
+        );
+      return;
+    }
+    if (this.dragging) {
+      const { entry, tool } = this.dragging,
+        mesh = entry.mesh,
+        o = entry.model;
+      const dx = p[0] - this.start[0],
+        dy = p[1] - this.start[1];
+      if (Math.hypot(dx, dy) < 2 && !this.dragging.changed) return;
+      this.dragging.changed = true;
+      const sensitivity = s.assist ? 0.5 : 1;
+      if (tool === "move") {
+        const distance = this.camera.position.distanceTo(mesh.position);
+        const unit =
+          ((2 *
+            distance *
+            Math.tan(T.MathUtils.degToRad(this.camera.fov / 2))) /
+            Math.max(1, this.canvas.clientHeight)) *
+          sensitivity;
         const right = new T.Vector3().setFromMatrixColumn(
             this.camera.matrixWorld,
             0,
           ),
           up = new T.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
-        this.target
-          .addScaledVector(right, -dx * this.orbit.radius * 0.002)
-          .addScaledVector(up, dy * this.orbit.radius * 0.002);
-        this.updateCamera();
-      } else
-        this.rotate(
-          -dx * (s.assist ? 0.003 : 0.007),
-          -dy * (s.assist ? 0.003 : 0.007),
+        mesh.position
+          .fromArray(o.position)
+          .addScaledVector(right, dx * unit)
+          .addScaledVector(up, -dy * unit);
+        mesh.position.clampScalar(-100, 100);
+      } else if (tool === "rotate")
+        mesh.rotation.set(
+          o.rotation[0] + dy * 0.008 * sensitivity,
+          o.rotation[1] + dx * 0.008 * sensitivity,
+          o.rotation[2],
         );
-    } else if (this.strokeTarget) {
-      const f = 1 - s.brush.smoothing * 0.85;
-      const next: [number, number] = [
-        this.filtered[0] + (e.clientX - this.filtered[0]) * f,
-        this.filtered[1] + (e.clientY - this.filtered[1]) * f,
-      ];
-      const distance = Math.hypot(
-        next[0] - this.filtered[0],
-        next[1] - this.filtered[1],
-      );
-      const count = Math.min(
-        80,
-        Math.max(1, Math.ceil(distance / Math.max(2, s.brush.size / 5))),
-      );
-      for (let i = 1; i <= count; i++)
-        this.paintAt(
-          this.filtered[0] + ((next[0] - this.filtered[0]) * i) / count,
-          this.filtered[1] + ((next[1] - this.filtered[1]) * i) / count,
-        );
-      this.filtered = next;
+      else {
+        const factor = Math.exp((dx - dy) * 0.007 * sensitivity);
+        mesh.scale
+          .fromArray(o.scale)
+          .multiplyScalar(factor)
+          .clampScalar(0.05, 50);
+      }
+      mesh.updateMatrixWorld(true);
+      this.invalidate();
+      return;
     }
+    if (!this.strokeTarget || !this.strokeBrush) return;
+    const b = this.strokeBrush;
+    if (b.tool !== "brush" && b.tool !== "erase") {
+      this.guide(b.tool, this.anchor?.point ?? this.start, p);
+      return;
+    }
+    const f = 1 - b.smoothing * 0.85,
+      next: Point = [
+        this.filtered[0] + (p[0] - this.filtered[0]) * f,
+        this.filtered[1] + (p[1] - this.filtered[1]) * f,
+      ];
+    this.segment(this.filtered, next);
+    this.filtered = next;
   };
   private finish(commit: boolean) {
+    const drag = this.dragging;
+    this.dragging = null;
+    if (drag) {
+      const { entry, changed } = drag,
+        mesh = entry.mesh,
+        o = entry.model;
+      const values: TransformValues = {
+        position: mesh.position.toArray() as Vec3,
+        rotation: [mesh.rotation.x, mesh.rotation.y, mesh.rotation.z],
+        scale: mesh.scale.toArray() as Vec3,
+      };
+      if (!commit || !changed || !this.onTransform(o.id, values)) {
+        mesh.position.fromArray(o.position);
+        mesh.rotation.set(...o.rotation);
+        mesh.scale.fromArray(o.scale);
+        mesh.updateMatrixWorld(true);
+      }
+      this.invalidate();
+    }
     const t = this.strokeTarget,
       d = this.stroke;
     this.pointer = null;
     this.strokeTarget = null;
+    this.strokeBrush = null;
     this.stroke = [];
-    if (t && d.length) {
-      if (!commit || !this.onStroke(t.object, t.layer, d)) {
-        const e = this.entries.get(t.object);
-        if (e) e.paint.rebuild(e.model);
-        this.invalidate();
-      }
+    if (t && d.length && (!commit || !this.onStroke(t.object, t.layer, d))) {
+      const e = this.entries.get(t.object);
+      if (e) e.paint.rebuild(e.model);
+      this.invalidate();
     }
   }
   private up = (e: PointerEvent) => {
-    if (e.pointerId === this.pointer) this.finish(true);
+    this.contacts.delete(e.pointerId);
+    if (this.gesturing) {
+      if (!this.contacts.size) this.gesturing = false;
+      return;
+    }
+    if (e.pointerId !== this.pointer) return;
+    const t = this.strokeTarget,
+      b = this.strokeBrush,
+      p: Point = [e.clientX, e.clientY];
+    if (t && b) {
+      if (b.tool === "brush" || b.tool === "erase") {
+        if (Math.hypot(p[0] - this.filtered[0], p[1] - this.filtered[1]) > 1)
+          this.segment(this.filtered, p);
+      } else {
+        const key = t.object + ":" + t.layer + ":" + b.tool,
+          anchor = this.anchor?.key === key ? this.anchor.point : null;
+        if (
+          !anchor &&
+          Math.hypot(p[0] - this.start[0], p[1] - this.start[1]) < 8
+        ) {
+          this.anchor = { point: p, key };
+          this.guide(b.tool, p, p);
+          this.finish(false);
+          this.onStatus("Tap the end point.");
+          return;
+        }
+        for (const point of shapePath(
+          b.tool,
+          anchor ?? this.start,
+          p,
+          Math.max(1, b.size * 0.24),
+        ))
+          this.paintAt(...point);
+        this.cancelGuide();
+      }
+    }
+    this.finish(true);
   };
   private cancel = (e: PointerEvent) => {
-    if (e.pointerId === this.pointer) this.finish(false);
+    this.contacts.delete(e.pointerId);
+    if (e.pointerId === this.pointer) {
+      this.finish(false);
+      this.cancelGuide();
+    }
+    if (!this.contacts.size) this.gesturing = false;
   };
   private wheel = (e: WheelEvent) => {
     e.preventDefault();
@@ -333,6 +672,9 @@ export class Viewport {
     this.canvas.removeEventListener("lostpointercapture", this.cancel);
     this.canvas.removeEventListener("wheel", this.wheel);
     this.canvas.removeEventListener("webglcontextlost", this.lost);
+    this.canvas.removeEventListener("webglcontextrestored", this.restored);
+    this.grid.geometry.dispose();
+    (this.grid.material as T.Material).dispose();
     for (const e of this.entries.values()) {
       e.mesh.geometry.dispose();
       e.mesh.material.dispose();
