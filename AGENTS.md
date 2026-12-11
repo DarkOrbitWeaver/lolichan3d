@@ -1,0 +1,3 @@
+# Lolichan3D contributor instructions
+
+Read README, docs/ARCHITECTURE.md, docs/ROADMAP.md, docs/ENGINEERING.md and docs/DEVELOPMENT_HANDOFF.md before changes. Keep the user-facing workflow finger-first and offline. Preserve editable documents and non-destructive history. No backend unless explicitly approved. Use strict TypeScript, maintain clear feature boundaries, pin dependencies and avoid gratuitous frameworks. Keep toolchains, build output, user projects and signing keys out of Git. Run unit/build/browser checks at coherent batch boundaries. Actual Android usability requires real device evidence. Update the handoff with completed work, exact verification, blockers and next action.

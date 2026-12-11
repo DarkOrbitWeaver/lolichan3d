@@ -1,0 +1,12 @@
+.tools/
+node_modules/
+dist/
+coverage/
+*.log
+.gradle/
+local.properties
+**/build/
+*.jks
+
+/test-results/
+/playwright-report/

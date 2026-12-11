@@ -1,0 +1,29 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.darkorbitweaver.lolichan3d'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.darkorbitweaver.lolichan3d'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/webAssets'))
+}
+def bundleWeb = tasks.register('bundleWeb', Sync) {
+    def web = rootProject.file('../dist')
+    from(web)
+    into(layout.buildDirectory.dir('generated/webAssets'))
+    doFirst {
+        if (!new File(web, 'index.html').exists()) {
+            throw new GradleException('Build the web editor with npm run build first.')
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn(bundleWeb) }
+dependencies { implementation 'androidx.webkit:webkit:1.12.1' }

@@ -1,0 +1,156 @@
+import { validateMesh, MAX_VERTICES, type MeshData } from "./mesh-data";
+export type Vec3 = [number, number, number];
+export type Shape =
+  "sphere" | "cube" | "cylinder" | "cone" | "torus" | "plane" | "bowl" | "mesh";
+export interface Dab {
+  u: number;
+  v: number;
+  size: number;
+  color: string;
+  opacity: number;
+  erase: boolean;
+}
+export interface Layer {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  locked: boolean;
+  dabs: Dab[];
+}
+export interface Model {
+  id: string;
+  name: string;
+  shape: Shape;
+  position: Vec3;
+  rotation: Vec3;
+  scale: Vec3;
+  color: string;
+  visible: boolean;
+  layers: Layer[];
+  geometry?: MeshData;
+}
+export interface Project {
+  version: 1;
+  name: string;
+  objects: Model[];
+}
+export const id = () => crypto.randomUUID();
+export const layer = (name = "Paint layer"): Layer => ({
+  id: id(),
+  name,
+  visible: true,
+  opacity: 1,
+  locked: false,
+  dabs: [],
+});
+export function model(shape: Shape): Model {
+  return {
+    id: id(),
+    name: shape[0].toUpperCase() + shape.slice(1),
+    shape,
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    color: "#92a7c7",
+    visible: true,
+    layers: [layer()],
+  };
+}
+export function fresh(): Project {
+  return { version: 1, name: "Untitled artwork", objects: [model("sphere")] };
+}
+export function validate(value: unknown): Project {
+  const p = value as Project;
+  const finite = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+  const vector = (v: unknown) =>
+    Array.isArray(v) && v.length === 3 && v.every(finite);
+  const color = (v: unknown) =>
+    typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
+  if (
+    !p ||
+    p.version !== 1 ||
+    typeof p.name !== "string" ||
+    !Array.isArray(p.objects) ||
+    p.objects.length > 32
+  )
+    throw Error("Unsupported or oversized project.");
+  const ids = new Set<string>();
+  let dabs = 0;
+  let vertices = 0;
+  let paintedLayers = 0;
+  for (const o of p.objects) {
+    if (
+      !o ||
+      typeof o.id !== "string" ||
+      ids.has(o.id) ||
+      typeof o.name !== "string" ||
+      ![
+        "sphere",
+        "cube",
+        "cylinder",
+        "cone",
+        "torus",
+        "plane",
+        "bowl",
+        "mesh",
+      ].includes(o.shape) ||
+      !vector(o.position) ||
+      !vector(o.rotation) ||
+      !vector(o.scale) ||
+      o.scale.some((x) => x <= 0 || x > 50) ||
+      !color(o.color) ||
+      typeof o.visible !== "boolean" ||
+      !Array.isArray(o.layers) ||
+      o.layers.length > 8
+    )
+      throw Error("Invalid object.");
+    ids.add(o.id);
+    if (o.shape === "mesh" && (!o.geometry || typeof o.geometry !== "object"))
+      throw Error("Missing mesh geometry.");
+    if (o.geometry) {
+      vertices += validateMesh(o.geometry);
+      if (vertices > MAX_VERTICES) throw Error("Project mesh budget exceeded.");
+    }
+    for (const l of o.layers) {
+      if (
+        !l ||
+        typeof l.id !== "string" ||
+        ids.has(l.id) ||
+        typeof l.name !== "string" ||
+        typeof l.visible !== "boolean" ||
+        typeof l.locked !== "boolean" ||
+        !finite(l.opacity) ||
+        l.opacity < 0 ||
+        l.opacity > 1 ||
+        !Array.isArray(l.dabs)
+      )
+        throw Error("Invalid layer.");
+      ids.add(l.id);
+      dabs += l.dabs.length;
+      if (l.dabs.length && ++paintedLayers > 24)
+        throw Error("Project paint layer budget exceeded.");
+      if (dabs > 250000) throw Error("Painting exceeds project limit.");
+      for (const d of l.dabs)
+        if (
+          !d ||
+          !finite(d.u) ||
+          !finite(d.v) ||
+          d.u < 0 ||
+          d.u > 1 ||
+          d.v < 0 ||
+          d.v > 1 ||
+          !finite(d.size) ||
+          d.size <= 0 ||
+          d.size > 0.5 ||
+          !color(d.color) ||
+          !finite(d.opacity) ||
+          d.opacity < 0 ||
+          d.opacity > 1 ||
+          typeof d.erase !== "boolean"
+        )
+          throw Error("Invalid brush mark.");
+    }
+  }
+  return p;
+}

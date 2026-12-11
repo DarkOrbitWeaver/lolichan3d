@@ -1,0 +1,129 @@
+import * as T from "three";
+import type { Dab, Model, Shape } from "../core/document";
+export const RES = 1024;
+function surface() {
+  const c = document.createElement("canvas");
+  c.width = c.height = RES;
+  return c;
+}
+export function stamp(ctx: CanvasRenderingContext2D, d: Dab, shape: Shape) {
+  const x = d.u * RES,
+    y = (1 - d.v) * RES,
+    r = d.size * RES;
+  ctx.save();
+  ctx.globalCompositeOperation = d.erase ? "destination-out" : "source-over";
+  ctx.globalAlpha = d.opacity;
+  ctx.fillStyle = d.color;
+  const atlas =
+    shape === "cube"
+      ? [3, 2]
+      : shape === "cylinder"
+        ? [3, 1]
+        : shape === "cone"
+          ? [2, 1]
+          : null;
+  if (atlas) {
+    const w = RES / atlas[0],
+      h = RES / atlas[1];
+    ctx.beginPath();
+    ctx.rect(
+      Math.min(atlas[0] - 1, Math.floor(x / w)) * w,
+      Math.min(atlas[1] - 1, Math.floor(y / h)) * h,
+      w,
+      h,
+    );
+    ctx.clip();
+  }
+  const wrap = shape === "sphere" || shape === "bowl" || shape === "torus";
+  for (const offset of wrap ? [-RES, 0, RES] : [0]) {
+    ctx.beginPath();
+    ctx.arc(x + offset, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+interface LayerCache {
+  canvas: HTMLCanvasElement;
+  committed: readonly Dab[];
+  preview: Dab[];
+}
+export class PaintSurface {
+  readonly canvas = surface();
+  readonly texture = new T.CanvasTexture(this.canvas);
+  private layers = new Map<string, LayerCache>();
+  private dirty = true;
+  constructor() {
+    this.texture.colorSpace = T.SRGBColorSpace;
+    this.texture.minFilter = T.LinearFilter;
+    this.texture.generateMipmaps = false;
+  }
+  private make(): LayerCache {
+    return { canvas: surface(), committed: [], preview: [] };
+  }
+  rebuild(o: Model) {
+    this.layers.clear();
+    this.sync(o);
+  }
+  sync(o: Model) {
+    const keep = new Set(o.layers.map((l) => l.id));
+    for (const key of this.layers.keys())
+      if (!keep.has(key)) this.layers.delete(key);
+    for (const l of o.layers) {
+      if (!l.dabs.length) {
+        this.layers.delete(l.id);
+        continue;
+      }
+      let cache = this.layers.get(l.id);
+      if (cache && cache.committed === l.dabs && !cache.preview.length)
+        continue;
+      if (
+        cache &&
+        l.dabs.length === cache.committed.length + cache.preview.length &&
+        cache.committed.every((d, i) => l.dabs[i] === d) &&
+        cache.preview.every((d, i) => l.dabs[cache!.committed.length + i] === d)
+      ) {
+        cache.committed = l.dabs;
+        cache.preview = [];
+        continue;
+      }
+      cache = this.make();
+      const ctx = cache.canvas.getContext("2d")!;
+      for (const d of l.dabs) stamp(ctx, d, o.shape);
+      cache.committed = l.dabs;
+      this.layers.set(l.id, cache);
+    }
+    this.dirty = true;
+    this.compose(o);
+  }
+  dab(o: Model, lid: string, d: Dab) {
+    let c = this.layers.get(lid);
+    if (!c) {
+      c = this.make();
+      this.layers.set(lid, c);
+    }
+    stamp(c.canvas.getContext("2d")!, d, o.shape);
+    c.preview.push(d);
+    this.dirty = true;
+  }
+  compose(o: Model) {
+    if (!this.dirty) return;
+    this.dirty = false;
+    const ctx = this.canvas.getContext("2d")!;
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = o.color;
+    ctx.fillRect(0, 0, RES, RES);
+    for (const l of o.layers) {
+      const c = this.layers.get(l.id);
+      if (l.visible && c) {
+        ctx.globalAlpha = l.opacity;
+        ctx.drawImage(c.canvas, 0, 0);
+      }
+    }
+    ctx.globalAlpha = 1;
+    this.texture.needsUpdate = true;
+  }
+  dispose() {
+    this.texture.dispose();
+    this.layers.clear();
+  }
+}
