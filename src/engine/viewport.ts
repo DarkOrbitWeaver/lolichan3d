@@ -1,8 +1,11 @@
 import * as T from "three";
+import { tubeStroke, interpolatePose } from "./spatial";
 import { geometry } from "./geometry";
 import { PaintSurface } from "./paint";
 import {
   model,
+  id,
+  type CameraPose,
   type Dab,
   type Model,
   type Project,
@@ -33,6 +36,10 @@ export interface InputState {
   paper: boolean;
   grid: boolean;
   eco: boolean;
+  spatialTool: "normal" | "select" | "ink" | "path";
+  inkDepth: number;
+  pathDepth: number;
+  pickedStroke: string | null;
 }
 type SurfaceMaterial = T.MeshStandardMaterial | T.MeshBasicMaterial;
 interface Entry {
@@ -79,6 +86,37 @@ export class Viewport {
   private filtered: Point = [0, 0];
   private start: Point = [0, 0];
   private stroke: Dab[] = [];
+  private strokeId = "";
+  private strokeMove: {
+    object: string;
+    layer: string;
+    id: string;
+    uv: T.Vector2;
+  } | null = null;
+  private inkPoints: Vec3[] | null = null;
+  private pathPoints: Vec3[] = [];
+  private pathPreview: T.Line | null = null;
+  private pathColor = "#20232c";
+  private pathRadius = 0.015;
+  private inkPreview: T.Line | null = null;
+  private inkLength = 0;
+  private inkPrevious: Point = [0, 0];
+  private journey = 0;
+  private journeyEnd: (() => void) | null = null;
+  private strokeOutline = new T.LineLoop(
+    new T.BufferGeometry().setFromPoints([
+      new T.Vector3(-1, -1, 0),
+      new T.Vector3(1, -1, 0),
+      new T.Vector3(1, 1, 0),
+      new T.Vector3(-1, 1, 0),
+    ]),
+    new T.LineBasicMaterial({
+      color: 0x527bbd,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.85,
+    }),
+  );
   private lastJournal = 0;
   private journaled = false;
   private strokeTarget: { object: string; layer: string } | null = null;
@@ -101,6 +139,15 @@ export class Viewport {
     private onDraft: (object: string, layer: string, dabs: Dab[]) => void,
     private onDraftEnd: (committed: boolean) => void,
     private onOrientation: (axes: Orientation) => void,
+    private onStrokePick: (id: string | null) => void,
+    private onStrokeMove: (
+      object: string,
+      layer: string,
+      id: string,
+      du: number,
+      dv: number,
+    ) => void,
+    private onInk: (o: Model) => boolean,
     private onTransform: (id: string, values: TransformValues) => boolean,
   ) {
     this.renderer = new T.WebGLRenderer({
@@ -117,7 +164,8 @@ export class Viewport {
     this.scene.add(key);
     this.grid = new T.GridHelper(20, 40, 0x95a3b2, 0xb7bdc6);
     this.grid.position.y = -1.05;
-    this.scene.add(this.grid, this.canvasOutline);
+    this.scene.add(this.grid, this.canvasOutline, this.strokeOutline);
+    this.strokeOutline.visible = false;
     this.canvasOutline.visible = false;
     this.resize = new ResizeObserver(() => {
       const w = canvas.clientWidth,
@@ -160,6 +208,8 @@ export class Viewport {
     return new T.MeshStandardMaterial({
       map: p.texture,
       roughness: 0.72,
+      transparent: !!o.image,
+      alphaTest: o.image?.data.startsWith("data:image/png") ? 0.02 : 0,
       side: T.DoubleSide,
     });
   }
@@ -178,12 +228,14 @@ export class Viewport {
       .reduce((n, o) => n + 1 + o.layers.length, 0);
     for (const o of project.objects) {
       const resolution =
-        o.shape === "sketch" && sketchSlots <= 6 && !this.state().eco
-          ? 2048
-          : 1024;
+        o.ink && !o.image && !o.layers.some((l) => l.dabs.length)
+          ? 128
+          : o.shape === "sketch" && sketchSlots <= 6 && !this.state().eco
+            ? 2048
+            : 1024;
       let e = this.entries.get(o.id);
       if (!e) {
-        const paint = new PaintSurface(resolution);
+        const paint = new PaintSurface(resolution, () => this.invalidate());
         const mesh = new T.Mesh(geometry(o), this.makeMaterial(o, paint));
         mesh.userData.id = o.id;
         this.group.add(mesh);
@@ -192,13 +244,17 @@ export class Viewport {
         paint.rebuild(o);
       } else if (e.paint.resolution !== resolution) {
         e.paint.dispose();
-        e.paint = new PaintSurface(resolution);
+        e.paint = new PaintSurface(resolution, () => this.invalidate());
         e.mesh.material.map = e.paint.texture;
         e.mesh.material.needsUpdate = true;
         e.paint.rebuild(o);
       }
       if (e.model !== o) {
-        if (e.model.geometry !== o.geometry || e.model.shape !== o.shape) {
+        if (
+          e.model.geometry !== o.geometry ||
+          e.model.shape !== o.shape ||
+          e.model.ink !== o.ink
+        ) {
           const next = geometry(o);
           e.mesh.geometry.dispose();
           e.mesh.geometry = next;
@@ -207,7 +263,11 @@ export class Viewport {
           e.mesh.material.dispose();
           e.mesh.material = this.makeMaterial(o, e.paint);
           e.paint.rebuild(o);
-        } else if (e.model.layers !== o.layers || e.model.color !== o.color)
+        } else if (
+          e.model.layers !== o.layers ||
+          e.model.color !== o.color ||
+          e.model.image !== o.image
+        )
           e.paint.sync(o);
         e.model = o;
       }
@@ -255,6 +315,42 @@ export class Viewport {
       this.canvasOutline.quaternion.copy(selected.mesh.quaternion);
       this.canvasOutline.scale.copy(selected.mesh.scale);
     }
+    this.strokeOutline.visible = false;
+    if (
+      selected &&
+      s.mode === "sketch" &&
+      s.spatialTool === "select" &&
+      s.pickedStroke
+    ) {
+      const marks =
+        selected.model.layers
+          .find((l) => l.id === s.layer)
+          ?.dabs.filter((d) => d.strokeId === s.pickedStroke) ?? [];
+      if (marks.length) {
+        const bounds = marks.reduce(
+          (a, d) => [
+            Math.min(a[0], d.u - d.size),
+            Math.min(a[1], d.v - d.size),
+            Math.max(a[2], d.u + d.size),
+            Math.max(a[3], d.v + d.size),
+          ],
+          [1, 1, 0, 0],
+        );
+        const [u, v, U, V] = bounds;
+        this.strokeOutline.visible = true;
+        this.strokeOutline.position.copy(
+          selected.mesh.localToWorld(
+            new T.Vector3(u + U - 1, v + V - 1, 0.004),
+          ),
+        );
+        this.strokeOutline.quaternion.copy(selected.mesh.quaternion);
+        this.strokeOutline.scale.set(
+          Math.max(0.004, U - u) * selected.mesh.scale.x,
+          Math.max(0.004, V - v) * selected.mesh.scale.y,
+          1,
+        );
+      }
+    }
     this.clipPlane.constant = s.clip ?? 0;
     for (const e of this.entries.values()) {
       e.paint.compose(e.model);
@@ -274,14 +370,62 @@ export class Viewport {
         this.renderFrame();
       });
   }
-  capture(): Promise<Blob> {
+  async readyImages() {
+    await Promise.all([...this.entries.values()].map((e) => e.paint.ready()));
     this.renderFrame();
+  }
+  async capture(): Promise<Blob> {
+    await this.readyImages();
     return new Promise((resolve, reject) =>
       this.canvas.toBlob(
         (b) => (b ? resolve(b) : reject(Error("Image export failed."))),
         "image/png",
       ),
     );
+  }
+  cameraPose(): CameraPose {
+    return {
+      target: this.target.toArray() as Vec3,
+      radius: this.orbit.radius,
+      phi: this.orbit.phi,
+      theta: this.orbit.theta,
+    };
+  }
+  showPose(p: CameraPose) {
+    this.target.fromArray(p.target);
+    this.orbit.set(p.radius, p.phi, p.theta);
+    this.updateCamera();
+  }
+  stopJourney() {
+    if (this.journey) {
+      cancelAnimationFrame(this.journey);
+      this.journey = 0;
+    }
+    const end = this.journeyEnd;
+    this.journeyEnd = null;
+    end?.();
+  }
+  playJourney(poses: CameraPose[], seconds: number, onEnd: () => void) {
+    this.stopJourney();
+    if (poses.length < 2) return;
+    this.journeyEnd = onEnd;
+    const start = performance.now();
+    this.showPose(poses[0]);
+    const tick = (now: number) => {
+      const t = Math.max(0, (now - start) / (seconds * 1000)),
+        i = Math.min(poses.length - 2, Math.floor(t));
+      this.showPose(
+        interpolatePose(poses[i], poses[i + 1], Math.min(1, t - i)),
+      );
+      if (t < poses.length - 1) this.journey = requestAnimationFrame(tick);
+      else {
+        this.journey = 0;
+        const end = this.journeyEnd;
+        this.journeyEnd = null;
+        end?.();
+      }
+    };
+    this.journey = requestAnimationFrame(tick);
   }
   private updateCamera() {
     this.camera.position.setFromSpherical(this.orbit).add(this.target);
@@ -409,6 +553,23 @@ export class Viewport {
     o.layers[0].name = "Ink";
     return o;
   }
+  createImageCanvas(width: number, height: number): Model {
+    const o = this.createCanvas(-0.2);
+    const distance = this.camera.position.distanceTo(
+      new T.Vector3(...o.position),
+    );
+    const halfHeight =
+      distance * Math.tan(T.MathUtils.degToRad(this.camera.fov / 2));
+    const aspect = width / height,
+      fitHeight =
+        Math.min(halfHeight, (halfHeight * this.camera.aspect) / aspect) * 0.78;
+    o.scale = [
+      Math.max(0.0001, fitHeight * aspect),
+      Math.max(0.0001, fitHeight),
+      1,
+    ];
+    return o;
+  }
   private setupRay(x: number, y: number) {
     const r = this.canvas.getBoundingClientRect();
     this.ray.setFromCamera(
@@ -474,6 +635,7 @@ export class Viewport {
       color: b.color,
       opacity: b.opacity,
       erase: b.tool === "erase",
+      strokeId: this.strokeId,
     };
     this.stroke.push(d);
     entry.paint.dab(entry.model, t.layer, d);
@@ -520,12 +682,125 @@ export class Viewport {
     this.onGuide(null);
   }
   cancelInteraction() {
+    this.stopJourney();
     this.finish(false);
     this.contacts.clear();
     this.gesturing = false;
     this.cancelGuide();
   }
+  addPathPoint(p: Point) {
+    const s = this.state();
+    if (this.pathPoints.length >= 256) {
+      this.onStatus("Path point limit reached. Finish the stroke.");
+      return;
+    }
+    this.setupRay(...p);
+    const distance = T.MathUtils.clamp(
+        this.orbit.radius + s.pathDepth,
+        0.65,
+        60,
+      ),
+      normal = this.camera.getWorldDirection(new T.Vector3());
+    const plane = new T.Plane().setFromNormalAndCoplanarPoint(
+      normal,
+      this.camera.position.clone().addScaledVector(normal, distance),
+    );
+    const q = this.ray.ray.intersectPlane(plane, new T.Vector3());
+    if (!q) return;
+    if (!this.pathPoints.length) {
+      this.pathColor = s.brush.color;
+      this.pathRadius = Math.max(
+        0.008,
+        ((s.brush.size * this.orbit.radius) /
+          Math.max(1, this.canvas.clientHeight)) *
+          0.35,
+      );
+      this.pathPreview = new T.Line(
+        new T.BufferGeometry(),
+        new T.LineBasicMaterial({ color: this.pathColor }),
+      );
+      this.scene.add(this.pathPreview);
+    }
+    this.pathPoints.push(q.toArray() as Vec3);
+    this.refreshPath();
+  }
+  private refreshPath() {
+    if (this.pathPreview) {
+      this.pathPreview.geometry.dispose();
+      this.pathPreview.geometry = new T.BufferGeometry().setFromPoints(
+        this.pathPoints.map((v) => new T.Vector3(...v)),
+      );
+    }
+    this.invalidate();
+  }
+  hasPendingPath() {
+    return this.pathPoints.length > 0;
+  }
+  undoPathPoint() {
+    this.pathPoints.pop();
+    this.refreshPath();
+  }
+  cancelPath() {
+    this.pathPoints = [];
+    if (this.pathPreview) {
+      this.scene.remove(this.pathPreview);
+      this.pathPreview.geometry.dispose();
+      (this.pathPreview.material as T.Material).dispose();
+      this.pathPreview = null;
+    }
+    this.invalidate();
+  }
+  finishPath() {
+    if (this.pathPoints.length < 2) {
+      this.onStatus("Place at least two points.");
+      return;
+    }
+    try {
+      if (
+        this.onInk(tubeStroke(this.pathPoints, this.pathRadius, this.pathColor))
+      )
+        this.cancelPath();
+    } catch (e) {
+      this.onStatus(String(e));
+    }
+  }
+  private addInk(p: Point) {
+    if (!this.inkPoints || this.inkPoints.length >= 256) return;
+    this.inkLength += Math.hypot(
+      p[0] - this.inkPrevious[0],
+      p[1] - this.inkPrevious[1],
+    );
+    this.inkPrevious = p;
+    const s = this.state();
+    this.setupRay(...p);
+    const distance = T.MathUtils.clamp(
+      this.orbit.radius +
+        (s.inkDepth * this.inkLength) / Math.max(1, this.canvas.clientWidth),
+      0.65,
+      60,
+    );
+    const plane = new T.Plane().setFromNormalAndCoplanarPoint(
+      this.camera.getWorldDirection(new T.Vector3()),
+      this.camera.position
+        .clone()
+        .addScaledVector(
+          this.camera.getWorldDirection(new T.Vector3()),
+          distance,
+        ),
+    );
+    const q = this.ray.ray.intersectPlane(plane, new T.Vector3());
+    if (!q) return;
+    this.inkPoints.push(q.toArray() as Vec3);
+    if (this.inkPreview) {
+      this.inkPreview.geometry.dispose();
+      this.inkPreview.geometry = new T.BufferGeometry().setFromPoints(
+        this.inkPoints.map((v) => new T.Vector3(...v)),
+      );
+    }
+    this.invalidate();
+  }
   private down = (e: PointerEvent) => {
+    this.stopJourney();
     if (e.button !== 0) return;
     e.preventDefault();
     const p: Point = [e.clientX, e.clientY];
@@ -542,9 +817,54 @@ export class Viewport {
     this.start = this.last = this.filtered = p;
     const s = this.state();
     if (s.mode === "view") return;
+    if (s.mode === "sketch" && s.spatialTool === "path") return;
+    if (s.mode === "sketch" && s.spatialTool === "ink") {
+      this.inkPoints = [];
+      this.inkLength = 0;
+      this.inkPrevious = p;
+      this.inkPreview = new T.Line(
+        new T.BufferGeometry(),
+        new T.LineBasicMaterial({ color: s.brush.color }),
+      );
+      this.scene.add(this.inkPreview);
+      this.addInk(p);
+      return;
+    }
+    if (s.mode === "sketch" && s.spatialTool === "select") {
+      const entry = this.entries.get(s.selected),
+        l = entry?.model.layers.find((l) => l.id === s.layer);
+      const hit = this.hit(...p, s.selected);
+      if (!l || l.locked || !l.visible || !hit?.uv) {
+        this.onStrokePick(null);
+        return;
+      }
+      const uv = hit.uv;
+      let chosen: string | null = null;
+      for (let i = l.dabs.length - 1; i >= 0; i--) {
+        const d = l.dabs[i];
+        if (
+          Math.hypot(d.u - uv.x, d.v - uv.y) <= Math.max(d.size * 1.6, 0.009)
+        ) {
+          chosen = d.erase ? null : (d.strokeId ?? null);
+          break;
+        }
+      }
+      this.onStrokePick(chosen);
+      if (chosen)
+        this.strokeMove = {
+          object: s.selected,
+          layer: s.layer,
+          id: chosen,
+          uv: uv.clone(),
+        };
+      return;
+    }
     if (s.mode === "shape") {
       if (s.transformTool === "select") {
-        const h = this.hit(...p);
+        this.setupRay(...p);
+        const h = this.ray
+          .intersectObjects(this.group.children, false)
+          .find((h) => h.object.visible);
         if (h) this.onSelect(h.object.userData.id);
       } else {
         const entry = this.entries.get(s.selected);
@@ -567,6 +887,7 @@ export class Viewport {
     this.strokeTarget = { object: s.selected, layer: s.layer };
     this.strokeBrush = { ...s.brush };
     this.stroke = [];
+    this.strokeId = id();
     this.journaled = false;
     this.lastJournal = 0;
     if (s.brush.tool === "brush" || s.brush.tool === "erase") {
@@ -611,6 +932,14 @@ export class Viewport {
         );
       return;
     }
+    if (this.inkPoints) {
+      if (
+        Math.hypot(p[0] - this.inkPrevious[0], p[1] - this.inkPrevious[1]) >= 2
+      )
+        this.addInk(p);
+      return;
+    }
+    if (this.strokeMove) return;
     if (this.dragging) {
       const { entry, tool } = this.dragging,
         mesh = entry.mesh,
@@ -672,6 +1001,35 @@ export class Viewport {
   };
   private finish(commit: boolean) {
     this.canvas.parentElement?.classList.remove("precision-drawing");
+    this.strokeMove = null;
+    const ink = this.inkPoints;
+    this.inkPoints = null;
+    if (this.inkPreview) {
+      this.scene.remove(this.inkPreview);
+      this.inkPreview.geometry.dispose();
+      (this.inkPreview.material as T.Material).dispose();
+      this.inkPreview = null;
+    }
+    if (commit && ink && ink.length >= 2) {
+      try {
+        const b = this.state().brush;
+        this.onInk(
+          tubeStroke(
+            ink,
+            Math.max(
+              0.008,
+              ((b.size * this.orbit.radius) /
+                Math.max(1, this.canvas.clientHeight)) *
+                0.35,
+            ),
+            b.color,
+          ),
+        );
+      } catch (e) {
+        this.onStatus(String(e));
+      }
+    }
+    if (ink) this.invalidate();
     const drag = this.dragging;
     this.dragging = null;
     if (drag) {
@@ -723,6 +1081,29 @@ export class Viewport {
     const t = this.strokeTarget,
       b = this.strokeBrush,
       p: Point = [e.clientX, e.clientY];
+    if (
+      this.state().mode === "sketch" &&
+      this.state().spatialTool === "path" &&
+      Math.hypot(p[0] - this.start[0], p[1] - this.start[1]) < 10
+    )
+      this.addPathPoint(p);
+    if (this.strokeMove) {
+      const m = this.strokeMove;
+      const h = this.hit(...p, m.object);
+      if (h?.uv && Math.hypot(p[0] - this.start[0], p[1] - this.start[1]) >= 3)
+        this.onStrokeMove(
+          m.object,
+          m.layer,
+          m.id,
+          h.uv.x - m.uv.x,
+          h.uv.y - m.uv.y,
+        );
+    }
+    if (
+      this.inkPoints &&
+      Math.hypot(p[0] - this.inkPrevious[0], p[1] - this.inkPrevious[1]) >= 2
+    )
+      this.addInk(p);
     if (t && b) {
       if (b.tool === "brush" || b.tool === "erase") {
         if (Math.hypot(p[0] - this.filtered[0], p[1] - this.filtered[1]) > 1)
@@ -765,6 +1146,10 @@ export class Viewport {
     this.zoom(Math.exp(e.deltaY * 0.001));
   };
   dispose() {
+    this.cancelInteraction();
+    this.cancelPath();
+    this.strokeOutline.geometry.dispose();
+    this.strokeOutline.material.dispose();
     this.resize.disconnect();
     cancelAnimationFrame(this.raf);
     this.canvas.removeEventListener("pointerdown", this.down);

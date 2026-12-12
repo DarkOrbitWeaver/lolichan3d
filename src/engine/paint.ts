@@ -53,7 +53,14 @@ export class PaintSurface {
   readonly texture: T.CanvasTexture;
   private layers = new Map<string, LayerCache>();
   private dirty = true;
-  constructor(readonly resolution = RES) {
+  private source: string | undefined;
+  private image: HTMLImageElement | null = null;
+  private imageReady: Promise<void> = Promise.resolve();
+  private disposed = false;
+  constructor(
+    readonly resolution = RES,
+    private changed: () => void = () => {},
+  ) {
     this.canvas = surface(resolution);
     this.texture = new T.CanvasTexture(this.canvas);
     this.texture.colorSpace = T.SRGBColorSpace;
@@ -67,7 +74,32 @@ export class PaintSurface {
     this.layers.clear();
     this.sync(o);
   }
+  ready() {
+    return this.imageReady;
+  }
   sync(o: Model) {
+    if (this.source !== o.image?.data) {
+      this.source = o.image?.data;
+      this.image = null;
+      const source = this.source;
+      this.imageReady = source
+        ? new Promise<void>((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => {
+              if (!this.disposed && this.source === source) {
+                this.image = img;
+                this.dirty = true;
+                this.changed();
+              }
+              resolve();
+            };
+            img.onerror = () => reject(Error("Image cannot be decoded."));
+            img.src = source;
+          })
+        : Promise.resolve();
+      void this.imageReady.catch(() => {});
+    }
+
     const keep = new Set(o.layers.map((l) => l.id));
     for (const key of this.layers.keys())
       if (!keep.has(key)) this.layers.delete(key);
@@ -115,10 +147,11 @@ export class PaintSurface {
     ctx.globalAlpha = 1;
     const RES = this.resolution;
     ctx.clearRect(0, 0, RES, RES);
-    if (o.shape !== "sketch") {
+    if (o.shape !== "sketch" && !o.image) {
       ctx.fillStyle = o.color;
       ctx.fillRect(0, 0, RES, RES);
     }
+    if (this.image) ctx.drawImage(this.image, 0, 0, RES, RES);
     for (const l of o.layers) {
       const c = this.layers.get(l.id);
       if (l.visible && c) {
@@ -130,6 +163,7 @@ export class PaintSurface {
     this.texture.needsUpdate = true;
   }
   dispose() {
+    this.disposed = true;
     this.texture.dispose();
     this.layers.clear();
   }

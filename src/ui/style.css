@@ -2023,3 +2023,68 @@ h3 {
     width: 48px;
   }
 }
+
+.spatial-active {
+  min-height: 48px;
+  max-width: var(--touch);
+  font-size: 10px;
+  font-weight: 650;
+  color: #dfe8ff;
+  background: #455572;
+  border-radius: 8px;
+  white-space: normal;
+}
+.journey-stop {
+  position: absolute;
+  top: calc(var(--top) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  min-height: 48px;
+  padding: 8px 14px;
+  background: #303743;
+  color: #f0f3ff;
+  border-radius: 10px;
+}
+
+.path-controls {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--top) + 10px);
+  transform: translateX(-50%);
+  z-index: 5;
+  display: grid;
+  gap: 2px;
+  max-width: calc(100% - 112px);
+  padding: 3px;
+  border-radius: 12px;
+  color: #e4e9f4;
+}
+.path-depth,
+.path-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.path-depth span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 76px;
+  text-align: center;
+}
+.path-controls .icon-button {
+  width: 48px;
+  height: 48px;
+  flex: none;
+}
+.path-actions .action {
+  padding: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+  min-height: 48px;
+}
+.path-actions .action svg {
+  display: none;
+}

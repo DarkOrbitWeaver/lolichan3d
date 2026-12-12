@@ -24,6 +24,7 @@ interface Props {
   exportModel: () => void;
   exportImage: () => void;
   importModel: () => void;
+  importImage: () => void;
   duplicate: () => void;
   versions: () => Promise<VersionInfo[]>;
   restoreVersion: (number: number) => void;
@@ -305,6 +306,10 @@ export function ProjectLibrary(p: Props) {
           )}
           {screen === "import" && (
             <div class="gallery-options">
+              <Action icon="image" onClick={p.importImage} disabled={p.busy}>
+                Import illustration
+              </Action>
+              <p>Place a PNG or JPEG as a spatial drawing plane.</p>
               <Action icon="folder" onClick={p.restore} disabled={p.busy}>
                 Open a backup
               </Action>

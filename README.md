@@ -10,10 +10,11 @@
 
 Draw on transparent canvases, arrange them in 3D space, paint models and explore your artwork from different angles. No account or internet connection is required by the Android app.
 
-- **Sketch:** freehand drawing, eraser, straight lines and geometric outlines on spatial canvases.
+- **Sketch:** freehand drawing, eraser, precision shapes, imported PNG/JPEG illustration planes and individual stroke selection.
+- **Spatial ink:** solid 3D strokes with adjustable depth, or one-finger point-by-point paths.
 - **Paint:** color UV-mapped 3D surfaces, with independent layers and a custom color palette.
 - **Model:** create primitives, import GLB/OBJ files, move, rotate and scale objects.
-- **View:** navigate with one finger, camera buttons or optional pinch gestures.
+- **View:** navigate with one finger, camera buttons or optional pinch gestures; save and animate camera viewpoints.
 - **Make it yours:** Standard, Assisted and Precision profiles, adjustable tool placement and focus mode.
 - **Keep your work:** separate local projects, verified save checkpoints, interrupted-stroke recovery and editable backups.
 
@@ -26,6 +27,8 @@ Draw on transparent canvases, arrange them in 3D space, paint models and explore
 </p>
 
 These are genuine browser captures of the current application, using editable sample projects rendered by its own engine. The banner is brand artwork, not a screenshot.
+
+See the [spatial artwork guide](docs/SPATIAL_WORKFLOW.md) for illustration importing, stroke editing, 3D ink, relief creation and camera journeys.
 
 ## Getting started
 
@@ -66,6 +69,6 @@ Requires Node.js 22.12+; the production website is in `dist/`. For Android, use 
 
 ## Status
 
-Lolichan3D is under active development. Current versions are signed debug test builds, not production-qualified releases. Spatial sketching uses editable paint marks on movable planes; advanced vector stroke editing, seam-aware painting, sculpting and topology editing are still planned. Full physical-device accessibility and low-end performance validation remain outstanding.
+Lolichan3D is under active development. Current versions are signed debug test builds, not production-qualified releases. Spatial sketching uses editable paint marks on movable planes and solid 3D ink paths. Image-to-geometry conversion creates textured reliefs, not full semantic 3D reconstruction. Advanced vector brush editing, seam-aware painting, sculpting and topology editing are still planned. Full physical-device accessibility and low-end performance validation remain outstanding.
 
 <p align="center"><img src="public/brand/publisher.webp" width="180" alt="DarkOrbitWeaver"></p>

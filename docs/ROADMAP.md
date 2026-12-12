@@ -22,3 +22,6 @@ Canvas-first UI overhaul, transparent spatial canvases, precision outline shapes
 
 ## v0.3.0 checkpoint
 Implemented native durable snapshot/revision recovery, web v4 transactions, recoverable freehand drafts, compact workspace/profiles, gallery and recovery copies. Prioritize remaining data safety gates and creative-engine expansion in DEVELOPMENT_HANDOFF.md and RELIABILITY.md. Do not equate isolated native store tests with complete physical-device interaction or release qualification.
+
+## v0.4.0 spatial milestone
+Implemented bounded offline PNG/JPEG illustration planes, identity-based selection and movement of newly drawn strokes, compact solid 3D ink paths, saved camera views and animated journeys, textured luminance relief conversion. See SPATIAL_WORKFLOW.md. Remaining: full vector strokes and erasure semantics, durable incomplete 3D path journals, higher fidelity image textures/tiles, camera sequence reordering/video export, semantic single-image reconstruction (not equivalent to relief), genuine mesh sculpting and all outstanding physical-device qualification.

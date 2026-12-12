@@ -1,3 +1,4 @@
+import { tubeGeometry } from "./spatial";
 import { decodeMesh } from "./mesh-codec";
 import * as T from "three";
 import type { Model } from "../core/document";
@@ -21,6 +22,7 @@ function atlas(
   return g;
 }
 export function geometry(o: Model): T.BufferGeometry {
+  if (o.ink) return tubeGeometry(o.ink);
   if (o.geometry) return decodeMesh(o.geometry);
   switch (o.shape) {
     case "sphere":

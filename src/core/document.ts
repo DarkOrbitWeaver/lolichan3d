@@ -1,3 +1,4 @@
+import { validateImage } from "./image-data";
 import { validateMesh, MAX_VERTICES, type MeshData } from "./mesh-data";
 export type Vec3 = [number, number, number];
 export type Shape =
@@ -17,6 +18,7 @@ export interface Dab {
   color: string;
   opacity: number;
   erase: boolean;
+  strokeId?: string;
 }
 export interface Layer {
   id: string;
@@ -37,11 +39,24 @@ export interface Model {
   visible: boolean;
   layers: Layer[];
   geometry?: MeshData;
+  ink?: { points: Vec3[]; radius: number };
+  image?: { data: string; width: number; height: number };
+}
+export interface CameraPose {
+  target: Vec3;
+  radius: number;
+  phi: number;
+  theta: number;
+}
+export interface CameraBookmark extends CameraPose {
+  id: string;
+  name: string;
 }
 export interface Project {
   version: 1;
   name: string;
   objects: Model[];
+  bookmarks?: CameraBookmark[];
 }
 export const id = () => crypto.randomUUID();
 export const layer = (name = "Paint layer"): Layer => ({
@@ -88,10 +103,36 @@ export function validate(value: unknown): Project {
     p.version !== 1 ||
     typeof p.name !== "string" ||
     !Array.isArray(p.objects) ||
-    p.objects.length > 32
+    p.objects.length > 160
   )
     throw Error("Unsupported or oversized project.");
+  if (
+    p.bookmarks !== undefined &&
+    (!Array.isArray(p.bookmarks) ||
+      p.bookmarks.length > 24 ||
+      p.bookmarks.some(
+        (b) =>
+          !b ||
+          typeof b.id !== "string" ||
+          typeof b.name !== "string" ||
+          !vector(b.target) ||
+          b.target.some((n) => Math.abs(n) > 1000) ||
+          !finite(b.radius) ||
+          b.radius < 0.35 ||
+          b.radius > 65 ||
+          !finite(b.phi) ||
+          b.phi < 0 ||
+          b.phi > Math.PI ||
+          !finite(b.theta) ||
+          Math.abs(b.theta) > 100000,
+      ))
+  )
+    throw Error("Invalid camera bookmarks.");
   const ids = new Set<string>();
+  let imageBytes = 0;
+  let regular = 0,
+    inkCount = 0,
+    inkPoints = 0;
   let dabs = 0;
   let vertices = 0;
   let paintedLayers = 0;
@@ -123,7 +164,38 @@ export function validate(value: unknown): Project {
     )
       throw Error("Invalid object.");
     ids.add(o.id);
-    if (o.shape === "mesh" && (!o.geometry || typeof o.geometry !== "object"))
+    if (o.ink !== undefined) {
+      const ink = o.ink;
+      if (
+        o.shape !== "mesh" ||
+        o.geometry ||
+        o.image ||
+        !ink ||
+        !Array.isArray(ink.points) ||
+        ink.points.length < 2 ||
+        ink.points.length > 256 ||
+        ink.points.some(
+          (p) => !vector(p) || p.some((n) => Math.abs(n) > 200),
+        ) ||
+        !finite(ink.radius) ||
+        ink.radius < 0.001 ||
+        ink.radius > 2
+      )
+        throw Error("Invalid 3D ink path.");
+      inkPoints += ink.points.length;
+      if (++inkCount > 128 || inkPoints > 16384)
+        throw Error("3D ink budget exceeded.");
+    } else if (++regular > 32) throw Error("Scene object budget exceeded.");
+    if (o.image !== undefined) {
+      validateImage(o.image);
+      imageBytes += o.image.data.length;
+      if (imageBytes > 12 * 1024 * 1024) throw Error("Image budget exceeded.");
+    }
+    if (
+      o.shape === "mesh" &&
+      !o.ink &&
+      (!o.geometry || typeof o.geometry !== "object")
+    )
       throw Error("Missing mesh geometry.");
     if (o.geometry) {
       vertices += validateMesh(o.geometry);
@@ -164,7 +236,9 @@ export function validate(value: unknown): Project {
           !finite(d.opacity) ||
           d.opacity < 0 ||
           d.opacity > 1 ||
-          typeof d.erase !== "boolean"
+          typeof d.erase !== "boolean" ||
+          (d.strokeId !== undefined &&
+            (typeof d.strokeId !== "string" || d.strokeId.length > 64))
         )
           throw Error("Invalid brush mark.");
     }

@@ -634,14 +634,12 @@ test("real launch assets, optional credits, support link and permanent dismissal
   );
   await expect(link).toHaveAttribute("target", "_blank");
   // Exercise actual navigation; intercept the destination to avoid an external payment-site request.
-  await page
-    .context()
-    .route("https://ko-fi.com/darkorbitweaver", (route) =>
-      route.fulfill({
-        contentType: "text/html",
-        body: "<title>Support link test</title>",
-      }),
-    );
+  await page.context().route("https://ko-fi.com/darkorbitweaver", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<title>Support link test</title>",
+    }),
+  );
   const popupPromise = page.waitForEvent("popup");
   await link.click();
   const popup = await popupPromise;
@@ -696,26 +694,22 @@ test("extended finger drawing, rotation, malformed backup rejection and independ
   await page.setViewportSize({ width: 320, height: 640 });
   await saved(page);
   expect((await backup(page)).doc).toEqual(original.doc);
-  await page
-    .locator("input[accept='.loli3d']")
-    .setInputFiles({
-      name: "broken.loli3d",
-      mimeType: "application/json",
-      buffer: Buffer.from("{broken"),
-    });
+  await page.locator("input[accept='.loli3d']").setInputFiles({
+    name: "broken.loli3d",
+    mimeType: "application/json",
+    buffer: Buffer.from("{broken"),
+  });
   await expect(page.locator(".toast")).toBeVisible();
   await expect(page.locator(".busy-overlay")).toHaveCount(0);
   expect((await backup(page)).doc).toEqual(original.doc);
   await page.reload();
   await saved(page);
   expect((await backup(page)).doc).toEqual(original.doc);
-  await page
-    .locator("input[accept='.loli3d']")
-    .setInputFiles({
-      name: "restored.loli3d",
-      mimeType: "application/json",
-      buffer: original.bytes,
-    });
+  await page.locator("input[accept='.loli3d']").setInputFiles({
+    name: "restored.loli3d",
+    mimeType: "application/json",
+    buffer: original.bytes,
+  });
   await saved(page);
   expect((await backup(page)).doc).toEqual(original.doc);
   await gallery(page);

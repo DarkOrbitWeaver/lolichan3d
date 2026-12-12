@@ -1,3 +1,8 @@
+import {
+  importIllustration,
+  imageRelief,
+  translateStroke,
+} from "../engine/spatial";
 import { LaunchBrand } from "./LaunchBrand";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
@@ -56,7 +61,10 @@ type Panel =
   | "access"
   | "canvas"
   | "shapes"
-  | "profile";
+  | "profile"
+  | "spatial"
+  | "strokeEdit"
+  | "journey";
 const modeItems: { mode: Mode; icon: IconName; label: string }[] = [
   { mode: "sketch", icon: "sketch", label: "Sketch" },
   { mode: "draw", icon: "paint", label: "Paint" },
@@ -91,6 +99,9 @@ const titles: Record<Panel, string> = {
   canvas: "Drawing canvas",
   shapes: "Drawing tools",
   profile: "Workspace profile",
+  spatial: "3D ink",
+  strokeEdit: "Stroke selection",
+  journey: "Camera journey",
 };
 const safeName = (name: string) =>
   name
@@ -144,6 +155,15 @@ export function App() {
   const workspace = useRef<string>(id());
   const [selected, setSelected] = useState(project.objects[0].id);
   const [activeLayer, setLayer] = useState(project.objects[0].layers[0].id);
+  const [spatialTool, setSpatialTool] = useState<
+    "normal" | "select" | "ink" | "path"
+  >("normal");
+  const [inkDepth, setInkDepth] = useState(2);
+  const [pathDepth, setPathDepth] = useState(0);
+  const [pickedStroke, setPickedStroke] = useState<string | null>(null);
+  const [reliefDepth, setReliefDepth] = useState(0.35);
+  const [journeySeconds, setJourneySeconds] = useState(3);
+  const [playing, setPlaying] = useState(false);
   const [mode, setMode] = useState<Mode>("sketch");
   const [transformTool, setTransformTool] = useState<TransformTool>("select");
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -195,6 +215,7 @@ export function App() {
     revision = useRef(0);
   const canvas = useRef<HTMLCanvasElement>(null),
     view = useRef<Viewport | null>(null);
+  const imageFile = useRef<HTMLInputElement>(null);
   const modelFile = useRef<HTMLInputElement>(null),
     backupFile = useRef<HTMLInputElement>(null);
   const object = project.objects.find((o) => o.id === selected),
@@ -212,6 +233,10 @@ export function App() {
     grid: prefs.grid,
     eco: prefs.eco,
     transformTool,
+    spatialTool,
+    inkDepth,
+    pathDepth,
+    pickedStroke,
   });
   input.current = {
     mode,
@@ -232,6 +257,10 @@ export function App() {
     grid: prefs.grid,
     eco: prefs.eco,
     transformTool,
+    spatialTool,
+    inkDepth,
+    pathDepth,
+    pickedStroke,
   };
   function notify(message: string) {
     setToast(message);
@@ -305,6 +334,9 @@ export function App() {
     void persist(p).catch(() => {});
   }
   function choose(o: Model) {
+    view.current?.cancelPath();
+    setPickedStroke(null);
+    setSpatialTool("normal");
     view.current?.cancelGuide();
     setSelected(o.id);
     const remembered = activeLayers.current.get(o.id);
@@ -380,6 +412,11 @@ export function App() {
     }));
   }
   function resetView(p: Project) {
+    view.current?.cancelPath();
+    view.current?.stopJourney();
+    setPlaying(false);
+    setSpatialTool("normal");
+    setPickedStroke(null);
     const o = p.objects[0];
     if (o) {
       choose(o);
@@ -419,6 +456,13 @@ export function App() {
         journal,
         endDraft,
         setOrientation,
+        setPickedStroke,
+        (oid, lid, sid, du, dv) => moveStroke(oid, lid, sid, du, dv),
+        (o) =>
+          commit({
+            ...history.current,
+            objects: [...history.current.objects, o],
+          }),
         (oid, values) => updateObject(oid, (o) => ({ ...o, ...values })),
       );
       view.current = v;
@@ -492,7 +536,7 @@ export function App() {
   }, [panel]);
   useEffect(() => {
     view.current?.invalidate();
-  }, [mode, cut, cutX, prefs, selected, project]);
+  }, [mode, cut, cutX, prefs, selected, project, spatialTool, pickedStroke]);
   useEffect(() => {
     view.current?.sync(history.current);
   }, [prefs.eco]);
@@ -501,6 +545,10 @@ export function App() {
   }, [mode, selected, activeLayer, brush.tool, panel, focus]);
   useEffect(() => {
     const back = () => {
+      if (view.current?.hasPendingPath()) {
+        notify("Finish or cancel the current 3D path first.");
+        return true;
+      }
       if (busy || recoveryBlocked || storageError || recoveredDraft)
         return true;
       if (gallery) return galleryBack.current?.() ?? false;
@@ -538,6 +586,8 @@ export function App() {
     recoveredDraft,
   ]);
   async function openGallery() {
+    if (!canLeavePath()) return;
+    setPlaying(false);
     view.current?.cancelInteraction();
     setPanel(null);
     setGallery(true);
@@ -605,7 +655,16 @@ export function App() {
       project: { ...history.current, name: history.current.name + " copy" },
     });
   }
+  function canLeavePath() {
+    if (view.current?.hasPendingPath()) {
+      notify("Finish or cancel the current 3D path first.");
+      return false;
+    }
+    return true;
+  }
   function undo() {
+    if (!canLeavePath()) return;
+    setPickedStroke(null);
     if (!history.canUndo) return;
     view.current?.cancelInteraction();
     const p = history.undo();
@@ -613,6 +672,8 @@ export function App() {
     display(p);
   }
   function redo() {
+    if (!canLeavePath()) return;
+    setPickedStroke(null);
     if (!history.canRedo) return;
     view.current?.cancelInteraction();
     const p = history.redo();
@@ -620,9 +681,24 @@ export function App() {
     display(p);
   }
   function togglePanel(p: Panel) {
+    if (view.current?.hasPendingPath() && p !== "spatial") {
+      notify("Finish or cancel the current 3D path first.");
+      return;
+    }
+    view.current?.stopJourney();
+    setPlaying(false);
     setPanel((old) => (old === p ? null : p));
   }
   function tool(t: DrawingTool) {
+    if (!canLeavePath()) return;
+    view.current?.cancelPath();
+    if (spatialTool !== "normal") {
+      setSpatialTool("normal");
+      setPickedStroke(null);
+      setBrush((b) => ({ ...b, tool: t }));
+      setPanel(null);
+      return;
+    }
     if (brush.tool === t) {
       togglePanel("brush");
       return;
@@ -640,7 +716,7 @@ export function App() {
   }
   function addCanvas(depth = 0.75) {
     const p = history.current;
-    if (p.objects.length >= 32) {
+    if (p.objects.filter((o) => !o.ink).length >= 32) {
       notify("Scene object limit reached.");
       return;
     }
@@ -657,6 +733,11 @@ export function App() {
     }
   }
   function changeMode(m: Mode) {
+    if (!canLeavePath()) return;
+    view.current?.cancelPath();
+    setSpatialTool("normal");
+    setPickedStroke(null);
+    setPlaying(false);
     view.current?.cancelInteraction();
     setPanel(null);
     if (m === "view" && mode === "view") {
@@ -696,7 +777,7 @@ export function App() {
   }
   function add(shape: Shape) {
     const p = history.current;
-    if (p.objects.length >= 32) {
+    if (p.objects.filter((o) => !o.ink).length >= 32) {
       notify("Scene object limit reached.");
       return;
     }
@@ -768,6 +849,108 @@ export function App() {
     });
     notify("Object removed · Undo restores it.");
   }
+  function moveStroke(
+    oid: string,
+    lid: string,
+    sid: string,
+    du: number,
+    dv: number,
+  ) {
+    const o = history.current.objects.find((o) => o.id === oid),
+      l = o?.layers.find((l) => l.id === lid);
+    if (!l || l.locked || !l.visible) return;
+    const dabs = translateStroke(l.dabs, sid, du, dv);
+    if (dabs !== l.dabs)
+      updateObject(oid, (o) => ({
+        ...o,
+        layers: o.layers.map((l) => (l.id === lid ? { ...l, dabs } : l)),
+      }));
+  }
+  function nudgeStroke(du: number, dv: number) {
+    if (pickedStroke) moveStroke(selected, activeLayer, pickedStroke, du, dv);
+  }
+  async function importPicture(file: File) {
+    setBusy(true);
+    try {
+      const image = await importIllustration(file),
+        o = view.current?.createImageCanvas(image.width, image.height);
+      if (!o) throw Error("Graphics unavailable.");
+      o.name =
+        file.name.replace(/\.[^.]+$/, "").slice(0, 100) || "Illustration";
+      o.image = image;
+      if (
+        commit({ ...history.current, objects: [...history.current.objects, o] })
+      ) {
+        choose(o);
+        setMode("sketch");
+        setPanel(null);
+        setGallery(false);
+        notify("Image added to the scene.");
+      }
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function createRelief() {
+    if (!object?.image) return;
+    setBusy(true);
+    try {
+      const o = await imageRelief(object, reliefDepth);
+      const copy = {
+        ...o,
+        id: id(),
+        name: o.name + " relief",
+        layers: o.layers.map((l) => ({ ...l, id: id() })),
+      };
+      const p = history.current;
+      if (
+        commit({
+          ...p,
+          objects: [
+            ...p.objects.map((m) =>
+              m.id === object.id ? { ...m, visible: false } : m,
+            ),
+            copy,
+          ],
+        })
+      ) {
+        choose(copy);
+        setMode("shape");
+        setPanel(null);
+        notify("Textured relief created. Original image retained, hidden.");
+      }
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function addBookmark() {
+    const pose = view.current?.cameraPose();
+    if (!pose) return;
+    const p = history.current,
+      bookmarks = p.bookmarks ?? [];
+    if (bookmarks.length >= 24) {
+      notify("Camera view limit reached.");
+      return;
+    }
+    commit({
+      ...p,
+      bookmarks: [
+        ...bookmarks,
+        { ...pose, id: id(), name: "View " + (bookmarks.length + 1) },
+      ],
+    });
+  }
+  function playJourney() {
+    const poses = history.current.bookmarks ?? [];
+    if (poses.length < 2) return;
+    setPanel(null);
+    setPlaying(true);
+    view.current?.playJourney(poses, journeySeconds, () => setPlaying(false));
+  }
   async function importFile(file: File) {
     setBusy(true);
     try {
@@ -818,6 +1001,7 @@ export function App() {
         ext = "loli3d";
       } else if (kind === "model") {
         if (!view.current) throw Error("3D graphics unavailable.");
+        await view.current.readyImages();
         blob = await exportGLB(view.current.group);
         ext = "glb";
       } else {
@@ -881,6 +1065,56 @@ export function App() {
         <div class="artwork">
           <canvas ref={canvas} aria-label="Interactive 3D artwork viewport" />
           <div class="precision-cursor" aria-hidden="true" />
+          {mode === "sketch" && spatialTool === "path" && !gallery && (
+            <div
+              class="path-controls glass"
+              role="group"
+              aria-label="3D path controls"
+            >
+              <div class="path-depth">
+                <IconButton
+                  icon="minus"
+                  label="Decrease point depth"
+                  onClick={() => setPathDepth((v) => Math.max(-10, v - 0.5))}
+                />
+                <span>Depth {pathDepth.toFixed(1)}</span>
+                <IconButton
+                  icon="plus"
+                  label="Increase point depth"
+                  onClick={() => setPathDepth((v) => Math.min(10, v + 0.5))}
+                />
+              </div>
+              <div class="path-actions">
+                <IconButton
+                  icon="undo"
+                  label="Undo path point"
+                  onClick={() => view.current?.undoPathPoint()}
+                />
+                <Action icon="check" onClick={() => view.current?.finishPath()}>
+                  Finish path
+                </Action>
+                <IconButton
+                  icon="close"
+                  label="Cancel path"
+                  onClick={() => {
+                    view.current?.cancelPath();
+                    setSpatialTool("normal");
+                  }}
+                />
+              </div>
+            </div>
+          )}
+          {playing && (
+            <button
+              class="journey-stop"
+              onClick={() => {
+                view.current?.stopJourney();
+                setPlaying(false);
+              }}
+            >
+              Stop journey
+            </button>
+          )}
           {guide && (
             <svg class="draw-guide" aria-hidden="true">
               {guide.tool === "rectangle" ? (
@@ -1057,7 +1291,8 @@ export function App() {
                     () => togglePanel("shapes"),
                     panel === "shapes" ||
                       brush.tool === "rectangle" ||
-                      brush.tool === "ellipse",
+                      brush.tool === "ellipse" ||
+                      spatialTool !== "normal",
                   )}
                   <div class="rail-divider" />
                   <button
@@ -1088,6 +1323,29 @@ export function App() {
                       panel === "inside",
                     )}
                 </>
+              )}
+              {mode === "sketch" && spatialTool !== "normal" && (
+                <button
+                  class="spatial-active"
+                  aria-label={
+                    spatialTool === "select"
+                      ? "Selected stroke actions"
+                      : spatialTool === "ink"
+                        ? "3D ink settings"
+                        : "3D path settings"
+                  }
+                  onClick={() =>
+                    togglePanel(
+                      spatialTool === "select" ? "strokeEdit" : "spatial",
+                    )
+                  }
+                >
+                  {spatialTool === "ink"
+                    ? "3D ink"
+                    : spatialTool === "path"
+                      ? "3D path"
+                      : "Select"}
+                </button>
               )}
               {mode === "view" && (
                 <>
@@ -1327,21 +1585,199 @@ export function App() {
                 </>
               )}
               {panel === "shapes" && (
-                <div class="shape-grid">
-                  {tools.slice(2).map((t) => (
-                    <button
-                      class="shape-tile"
-                      key={t.tool}
+                <>
+                  <div class="shape-grid">
+                    {tools.slice(2).map((t) => (
+                      <button
+                        class="shape-tile"
+                        key={t.tool}
+                        onClick={() => {
+                          tool(t.tool);
+                          setPanel(null);
+                        }}
+                      >
+                        <Icon name={t.icon} size={28} />
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                  {mode === "sketch" && (
+                    <div class="action-grid">
+                      <Action
+                        icon="target"
+                        onClick={() => {
+                          view.current?.cancelPath();
+                          setSpatialTool("select");
+                          setPickedStroke(null);
+                          setPanel(null);
+                        }}
+                      >
+                        Select strokes
+                      </Action>
+                      <Action icon="brush" onClick={() => setPanel("spatial")}>
+                        3D ink
+                      </Action>
+                      {spatialTool === "select" && (
+                        <Action
+                          icon="move"
+                          onClick={() => setPanel("strokeEdit")}
+                        >
+                          Edit selected stroke
+                        </Action>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+              {panel === "spatial" && (
+                <>
+                  <Range
+                    title="Depth along stroke"
+                    min={-6}
+                    max={6}
+                    step={0.25}
+                    value={inkDepth}
+                    change={setInkDepth}
+                  />
+                  <p class="muted">
+                    Draw a solid line through space. Positive depth recedes,
+                    negative depth comes forward. Orbit to see the result.
+                  </p>
+                  <Action
+                    icon="brush"
+                    primary
+                    onClick={() => {
+                      view.current?.cancelPath();
+                      setSpatialTool("ink");
+                      setPanel(null);
+                    }}
+                  >
+                    Draw 3D ink
+                  </Action>
+                  <Action
+                    icon="line"
+                    onClick={() => {
+                      view.current?.cancelPath();
+                      setSpatialTool("path");
+                      setPathDepth(0);
+                      setPanel(null);
+                    }}
+                  >
+                    Place 3D path points
+                  </Action>
+                  <p class="muted">
+                    Set depth between taps to create an arbitrary spatial curve
+                    without multitouch.
+                  </p>
+                </>
+              )}
+              {panel === "strokeEdit" && (
+                <>
+                  <p class="muted">
+                    Tap or drag an ink stroke on the active canvas to select and
+                    move it. New strokes are individually editable.
+                  </p>
+                  <div class="action-grid">
+                    <Action
+                      icon="arrowLeft"
+                      disabled={!pickedStroke}
+                      onClick={() => nudgeStroke(-0.02, 0)}
+                    >
+                      Move left
+                    </Action>
+                    <Action
+                      icon="arrowRight"
+                      disabled={!pickedStroke}
+                      onClick={() => nudgeStroke(0.02, 0)}
+                    >
+                      Move right
+                    </Action>
+                    <Action
+                      icon="up"
+                      disabled={!pickedStroke}
+                      onClick={() => nudgeStroke(0, 0.02)}
+                    >
+                      Move up
+                    </Action>
+                    <Action
+                      icon="down"
+                      disabled={!pickedStroke}
+                      onClick={() => nudgeStroke(0, -0.02)}
+                    >
+                      Move down
+                    </Action>
+                    <Action
+                      icon="trash"
+                      disabled={
+                        !pickedStroke || !currentLayer || currentLayer.locked
+                      }
                       onClick={() => {
-                        tool(t.tool);
-                        setPanel(null);
+                        if (
+                          pickedStroke &&
+                          currentLayer &&
+                          !currentLayer.locked
+                        ) {
+                          updateLayer(currentLayer.id, (l) => ({
+                            ...l,
+                            dabs: l.dabs.filter(
+                              (d) => d.strokeId !== pickedStroke,
+                            ),
+                          }));
+                          setPickedStroke(null);
+                        }
                       }}
                     >
-                      <Icon name={t.icon} size={28} />
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
+                      Delete stroke
+                    </Action>
+                  </div>
+                </>
+              )}
+              {panel === "journey" && (
+                <>
+                  <Action icon="plus" primary onClick={addBookmark}>
+                    Save current view
+                  </Action>
+                  <Range
+                    title="Seconds per transition"
+                    min={1}
+                    max={8}
+                    step={0.5}
+                    value={journeySeconds}
+                    change={setJourneySeconds}
+                  />
+                  <div class="item-list">
+                    {(project.bookmarks ?? []).map((b) => (
+                      <div class="object-row" key={b.id}>
+                        <button
+                          class="row-main"
+                          onClick={() => {
+                            view.current?.showPose(b);
+                            setPanel(null);
+                          }}
+                        >
+                          <Icon name="orbit" />
+                          {b.name}
+                        </button>
+                        {icon("trash", "Remove " + b.name, () =>
+                          commit({
+                            ...history.current,
+                            bookmarks: (history.current.bookmarks ?? []).filter(
+                              (x) => x.id !== b.id,
+                            ),
+                          }),
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <Action
+                    icon="orbit"
+                    primary
+                    disabled={(project.bookmarks?.length ?? 0) < 2}
+                    onClick={playJourney}
+                  >
+                    Play journey
+                  </Action>
+                </>
               )}
               {panel === "brush" && (
                 <>
@@ -1387,6 +1823,12 @@ export function App() {
                     different distance.
                   </p>
                   <div class="action-grid">
+                    <Action
+                      icon="image"
+                      onClick={() => imageFile.current?.click()}
+                    >
+                      Import PNG / JPG
+                    </Action>
                     <Action icon="plus" onClick={() => addCanvas(0.75)} primary>
                       Add canvas behind
                     </Action>
@@ -1415,6 +1857,9 @@ export function App() {
               )}
               {panel === "view" && (
                 <>
+                  <Action icon="orbit" onClick={() => setPanel("journey")}>
+                    Camera journey
+                  </Action>
                   <div class="standard-views">
                     {(
                       [
@@ -1506,6 +1951,12 @@ export function App() {
               )}
               {panel === "add" && (
                 <>
+                  <Action
+                    icon="image"
+                    onClick={() => imageFile.current?.click()}
+                  >
+                    Import PNG / JPG
+                  </Action>
                   <div class="shape-grid">
                     {shapes.map((s) => (
                       <button
@@ -1664,6 +2115,24 @@ export function App() {
                             updateObject(object.id, (o) => ({ ...o, color }))
                           }
                         />
+                      )}
+                      {object.image && (
+                        <>
+                          <Range
+                            title="Relief depth"
+                            min={0.05}
+                            max={1.5}
+                            step={0.05}
+                            value={reliefDepth}
+                            change={setReliefDepth}
+                          />
+                          <Action
+                            icon="box"
+                            onClick={() => void createRelief()}
+                          >
+                            Create 3D relief
+                          </Action>
+                        </>
                       )}
                       <div class="action-grid">
                         <Action
@@ -1902,6 +2371,7 @@ export function App() {
           exportModel={() => void output("model")}
           exportImage={() => void output("image")}
           importModel={() => modelFile.current?.click()}
+          importImage={() => imageFile.current?.click()}
           duplicate={duplicateProject}
           versions={() => listVersions(workspace.current)}
           restoreVersion={(number) => void restoreVersion(number)}
@@ -2009,6 +2479,17 @@ export function App() {
           </div>
         )
       )}
+      <input
+        ref={imageFile}
+        hidden
+        type="file"
+        accept=".png,.jpg,.jpeg"
+        onChange={(e) => {
+          const f = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
+          if (f) void importPicture(f);
+        }}
+      />
       <input
         ref={modelFile}
         hidden
