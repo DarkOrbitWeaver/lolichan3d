@@ -20,13 +20,48 @@ export interface Dab {
   erase: boolean;
   strokeId?: string;
 }
+export type BlendMode =
+  "normal" | "multiply" | "screen" | "overlay" | "soft-light";
 export interface Layer {
   id: string;
   name: string;
   visible: boolean;
   opacity: number;
   locked: boolean;
+  blend?: BlendMode;
   dabs: Dab[];
+}
+export type ImagePoint = [number, number];
+export interface ImageMaskMark {
+  u: number;
+  v: number;
+  size: number;
+  opacity: number;
+  reveal: boolean;
+}
+export type AdjustmentKind =
+  | "brightness"
+  | "contrast"
+  | "saturation"
+  | "hue"
+  | "blur"
+  | "grayscale"
+  | "sepia";
+export interface ImageAdjustment {
+  id: string;
+  kind: AdjustmentKind;
+  value: number;
+  enabled: boolean;
+}
+export interface ImageEdit {
+  crop?: [number, number, number, number];
+  straighten?: number;
+  opacity?: number;
+  mask?: ImageMaskMark[];
+  clip?: ImagePoint[];
+  holes?: ImagePoint[][];
+  warp?: [ImagePoint, ImagePoint, ImagePoint, ImagePoint];
+  adjustments?: ImageAdjustment[];
 }
 export interface Model {
   id: string;
@@ -40,7 +75,7 @@ export interface Model {
   layers: Layer[];
   geometry?: MeshData;
   ink?: { points: Vec3[]; radius: number };
-  image?: { data: string; width: number; height: number };
+  image?: { data: string; width: number; height: number; edit?: ImageEdit };
 }
 export interface CameraPose {
   target: Vec3;
@@ -188,6 +223,114 @@ export function validate(value: unknown): Project {
     } else if (++regular > 32) throw Error("Scene object budget exceeded.");
     if (o.image !== undefined) {
       validateImage(o.image);
+      const e = o.image.edit;
+      if (e !== undefined) {
+        const point = (p: unknown) =>
+          Array.isArray(p) &&
+          p.length === 2 &&
+          p.every(finite) &&
+          p.every((n) => n >= -0.75 && n <= 1.75);
+        if (!e || typeof e !== "object") throw Error("Invalid image edit.");
+        if (
+          e.crop !== undefined &&
+          (!Array.isArray(e.crop) ||
+            e.crop.length !== 4 ||
+            !e.crop.every(finite) ||
+            e.crop[0] < 0 ||
+            e.crop[1] < 0 ||
+            e.crop[2] <= 0 ||
+            e.crop[3] <= 0 ||
+            e.crop[0] + e.crop[2] > 1.00001 ||
+            e.crop[1] + e.crop[3] > 1.00001)
+        )
+          throw Error("Invalid image crop.");
+        if (
+          e.straighten !== undefined &&
+          (!finite(e.straighten) || Math.abs(e.straighten) > 45)
+        )
+          throw Error("Invalid image straighten angle.");
+        if (
+          e.opacity !== undefined &&
+          (!finite(e.opacity) || e.opacity < 0 || e.opacity > 1)
+        )
+          throw Error("Invalid image opacity.");
+        if (
+          e.mask !== undefined &&
+          (!Array.isArray(e.mask) ||
+            e.mask.length > 20000 ||
+            e.mask.some(
+              (m) =>
+                !m ||
+                !finite(m.u) ||
+                !finite(m.v) ||
+                m.u < 0 ||
+                m.u > 1 ||
+                m.v < 0 ||
+                m.v > 1 ||
+                !finite(m.size) ||
+                m.size <= 0 ||
+                m.size > 0.5 ||
+                !finite(m.opacity) ||
+                m.opacity < 0 ||
+                m.opacity > 1 ||
+                typeof m.reveal !== "boolean",
+            ))
+        )
+          throw Error("Invalid image mask.");
+        if (
+          e.clip !== undefined &&
+          (!Array.isArray(e.clip) ||
+            e.clip.length < 3 ||
+            e.clip.length > 256 ||
+            e.clip.some((p) => !point(p)))
+        )
+          throw Error("Invalid image selection.");
+        if (
+          e.holes !== undefined &&
+          (!Array.isArray(e.holes) ||
+            e.holes.length > 24 ||
+            e.holes.some(
+              (poly) =>
+                !Array.isArray(poly) ||
+                poly.length < 3 ||
+                poly.length > 256 ||
+                poly.some((p) => !point(p)),
+            ))
+        )
+          throw Error("Invalid image cutout.");
+        if (
+          e.warp !== undefined &&
+          (!Array.isArray(e.warp) ||
+            e.warp.length !== 4 ||
+            e.warp.some((p) => !point(p)))
+        )
+          throw Error("Invalid image warp.");
+        const kinds = new Set([
+          "brightness",
+          "contrast",
+          "saturation",
+          "hue",
+          "blur",
+          "grayscale",
+          "sepia",
+        ]);
+        if (
+          e.adjustments !== undefined &&
+          (!Array.isArray(e.adjustments) ||
+            e.adjustments.length > 16 ||
+            e.adjustments.some(
+              (a) =>
+                !a ||
+                typeof a.id !== "string" ||
+                a.id.length > 64 ||
+                !kinds.has(a.kind) ||
+                !finite(a.value) ||
+                Math.abs(a.value) > 360 ||
+                typeof a.enabled !== "boolean",
+            ))
+        )
+          throw Error("Invalid image adjustment.");
+      }
       imageBytes += o.image.data.length;
       if (imageBytes > 12 * 1024 * 1024) throw Error("Image budget exceeded.");
     }

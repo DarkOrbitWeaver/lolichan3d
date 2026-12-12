@@ -1,4 +1,5 @@
 import { tubeGeometry } from "./spatial";
+import { warpGeometry } from "./image-edit";
 import { decodeMesh } from "./mesh-codec";
 import * as T from "three";
 import type { Model } from "../core/document";
@@ -37,7 +38,7 @@ export function geometry(o: Model): T.BufferGeometry {
       return new T.TorusGeometry(0.8, 0.28, 24, 64);
     case "sketch":
     case "plane":
-      return new T.PlaneGeometry(2, 2);
+      return o.image ? warpGeometry(o.image.edit) : new T.PlaneGeometry(2, 2);
     case "bowl":
       return new T.LatheGeometry(
         [

@@ -1,51 +1,54 @@
 <p align="center">
-  <img src="docs/media/banner.webp" alt="Lolichan3D — Draw beyond the canvas. Brand illustration." width="100%">
+  <img src="docs/media/banner.webp" alt="Lolichan3D — Draw beyond the canvas" width="100%">
 </p>
 
-<h1 align="center">Lolichan3D</h1>
-<p align="center"><b>Draw beyond the canvas.</b><br>Offline spatial sketching and 3D painting, designed for your phone.</p>
-<p align="center"><a href="https://github.com/DarkOrbitWeaver/lolichan3d/releases"><b>Get the Android APK</b></a> · <a href="#getting-started">Getting started</a> · <a href="#development">Development</a></p>
-
-## Create in your own space
-
-Draw on transparent canvases, arrange them in 3D space, paint models and explore your artwork from different angles. No account or internet connection is required by the Android app.
-
-- **Sketch:** freehand drawing, eraser, precision shapes, imported PNG/JPEG illustration planes and individual stroke selection.
-- **Spatial ink:** solid 3D strokes with adjustable depth, or one-finger point-by-point paths.
-- **Paint:** color UV-mapped 3D surfaces, with independent layers and a custom color palette.
-- **Model:** create primitives, import GLB/OBJ files, move, rotate and scale objects.
-- **View:** navigate with one finger, camera buttons or optional pinch gestures; save and animate camera viewpoints.
-- **Make it yours:** Standard, Assisted and Precision profiles, adjustable tool placement and focus mode.
-- **Keep your work:** separate local projects, verified save checkpoints, interrupted-stroke recovery and editable backups.
-
-## Inside the app
+<h3 align="center">Your pocket-sized spatial art studio.</h3>
+<p align="center">Sketch in space, paint models, and turn flat illustrations into layered 3D compositions.<br>Designed for fingers, not a desktop workstation.</p>
 
 <p align="center">
-  <img src="docs/media/release-sketch.png" width="31%" alt="Actual spatial sketch editor with an alpine landscape">
-  <img src="docs/media/release-paint.png" width="31%" alt="Actual 3D paint editor with a decorated ceramic sphere">
-  <img src="docs/media/release-gallery.png" width="31%" alt="Actual project library with artwork previews">
+  <a href="https://github.com/DarkOrbitWeaver/lolichan3d/releases"><img alt="Download Android APK" src="https://img.shields.io/badge/Android-Download_APK-728BC7?style=for-the-badge&logo=android&logoColor=white"></a>
+  <a href="docs/SPATIAL_WORKFLOW.md"><img alt="Quick guide" src="https://img.shields.io/badge/Quick_guide-Explore-343E52?style=for-the-badge"></a>
+  <a href="docs/IMAGE_EDITING.md"><img alt="Image editing" src="https://img.shields.io/badge/Image_editing-Tools-343E52?style=for-the-badge"></a>
+</p>
+<p align="center">
+  <img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-52617B">
+  <img alt="Works offline" src="https://img.shields.io/badge/Works-offline-52617B">
+  <img alt="Touch first" src="https://img.shields.io/badge/Touch-first-52617B">
 </p>
 
-These are genuine browser captures of the current application, using editable sample projects rendered by its own engine. The banner is brand artwork, not a screenshot.
+## A different way to draw
 
-See the [spatial artwork guide](docs/SPATIAL_WORKFLOW.md) for illustration importing, stroke editing, 3D ink, relief creation and camera journeys.
+| Sketch & paint | Image studio | Spatial creation |
+| :--- | :--- | :--- |
+| Freehand, shapes, eraser and editable strokes | Crop, straighten, hide/reveal masks and lasso | Transparent drawing planes and solid 3D ink |
+| Paint layers, color picker and blend modes | Separate regions into movable objects, adjust colors and warp corners | Import GLB/OBJ, transform models, create textured reliefs |
+| Standard, Assisted and Precision controls | Non-destructive filter stack and original image preservation | Orbit, save viewpoints and play camera journeys |
 
-## Getting started
+<p align="center">
+  <img src="docs/media/release-sketch.png" width="31%" alt="Spatial sketch editor">
+  <img src="docs/media/release-paint.png" width="31%" alt="3D model painting">
+  <img src="docs/media/release-gallery.png" width="31%" alt="Project gallery">
+</p>
+<p align="center"><sub>Actual app captures from editable sample projects. The hero is brand artwork.</sub></p>
 
-1. Install the latest signed test APK from the developer, or download it from [Releases](https://github.com/DarkOrbitWeaver/lolichan3d/releases) once an APK has been attached. You can also build from source. Android 8.0 or newer and a current Android System WebView are required.
-2. Open the APK on your phone. Android may ask you to allow installation from the application you opened it with.
-3. Start sketching, or tap the project-library icon to create a model project or import an existing artwork.
-4. Use the profile button in the bottom dock if you prefer larger or more precise controls.
+## Get creating
 
-The app saves artwork locally. Use **Project library → Export current artwork → Export editable backup** to keep an independent copy. Export PNG for a picture or GLB for the visible 3D scene.
+1. Download the APK from [Releases](https://github.com/DarkOrbitWeaver/lolichan3d/releases) and install it. Android 8+ and an up-to-date System WebView are required.
+2. Open a blank sketch, create a 3D object, or import an illustration from the project library.
+3. Switch between Sketch, Paint, View and Model. Tap the profile control for larger or more precise touch controls.
+4. For imported images, open **Objects → Edit imported image**.
 
-## Your artwork stays yours
+No account, subscription or internet connection is required by the Android editor.
 
-The bundled Android app requests no Internet permission. Native checksummed storage retains three recent revisions; interrupted strokes can be recovered when journaled data is available. You can open earlier versions as separate copies. Keep external backups for protection against uninstalling, clearing app data or losing your device. See [recovery and storage](docs/RELIABILITY.md) for details and limits.
+## Keep your artwork safe
+
+Projects are saved on the device, with checksummed checkpoints, earlier-version recovery and recoverable freehand stroke drafts. Keep an independent copy via **Project library → Export current artwork → Export editable backup**. Export PNG for a picture or GLB for the visible 3D scene.
+
+Local storage is not protection against uninstalling, clearing app data or losing your phone. See [storage and recovery](docs/RELIABILITY.md).
 
 ## Development
 
-Built with TypeScript, Preact, Three.js and a lightweight Android WebView shell.
+TypeScript · Preact · Three.js · Android WebView
 
 ```sh
 npm ci
@@ -55,10 +58,10 @@ npm run build
 npm run test:e2e
 ```
 
-Requires Node.js 22.12+; the production website is in `dist/`. For Android, use JDK 17, Gradle 8.9, Android SDK 35 and build-tools 35.0.0 (34.0.0 may also be needed by AGP). `BuildAndroid.cmd` builds and verifies the APK; `scripts/BuildAndroid.ps1 -Install` also installs it on a connected device. The original workspace retains the portable toolchain and private debug signing key under ignored `.tools/`.
+Node.js 22.12+; Android builds require JDK 17, Gradle 8.9 and Android SDK 35. The Windows build helper is `scripts/BuildAndroid.ps1`. Use `-Release` with the original local signing identity for compatible non-debuggable APKs.
 
 [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Development handoff](docs/DEVELOPMENT_HANDOFF.md)
 
-## Status
+## Release scope
 
-Lolichan3D is under active development. Current versions are signed debug test builds, not production-qualified releases. Spatial sketching uses editable paint marks on movable planes and solid 3D ink paths. Image-to-geometry conversion creates textured reliefs, not full semantic 3D reconstruction. Advanced vector brush editing, seam-aware painting, sculpting and topology editing are still planned. Full physical-device accessibility and low-end performance validation remain outstanding.
+The editor supports plane-based spatial art, surface painting, solid ink, image edits and reliefs. Four-corner distortion is mesh-based, and blend modes operate on paint layers within an object. Relief is not full single-image 3D reconstruction. Physical low-end-device performance, full assistive-technology qualification and advanced mesh/vector editing remain open. No promise of zero data loss.

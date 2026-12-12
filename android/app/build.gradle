@@ -12,14 +12,22 @@ android {
         minSdk 26
         targetSdk 35
         testInstrumentationRunner "com.darkorbitweaver.lolichan3d.StorageInstrumentation"
-        versionCode 7
-        versionName '0.4.1'
+        versionCode 8
+        versionName '1.0.0'
     }
     signingConfigs {
         debug {
             if (persistentDebugKey.isFile()) {
                 storeFile persistentDebugKey
             }
+        }
+    }
+    buildTypes {
+        release {
+            // Reuse the existing private local signing identity so prior installs can update.
+            // Never distribute the keystore; a production signing migration is separate.
+            if (persistentDebugKey.isFile()) signingConfig signingConfigs.debug
+            debuggable false
         }
     }
     compileOptions {

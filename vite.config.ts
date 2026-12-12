@@ -14,6 +14,7 @@ function offline(): Plugin {
         "./brand/launch.css",
         "./brand/app-icon.webp",
         "./brand/publisher.webp",
+        "./brand/developer-avatar.webp",
         "./brand/icon-192.png",
         "./brand/icon-512.png",
         ...Object.keys(bundle)

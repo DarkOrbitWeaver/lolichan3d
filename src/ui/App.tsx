@@ -17,6 +17,11 @@ import {
   type Layer,
   type Shape,
   type Dab,
+  type ImagePoint,
+  type ImageMaskMark,
+  type ImageAdjustment,
+  type AdjustmentKind,
+  type BlendMode,
 } from "../core/document";
 import { History } from "../core/history";
 import {
@@ -49,6 +54,7 @@ import { IconButton, Action, Range, Toggle } from "./Controls";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { ColorPicker } from "./ColorPicker";
 import type { DrawingTool } from "../engine/stroke-path";
+import { adjustmentRange, adjustmentDefault } from "../engine/image-edit";
 
 type Panel =
   | "brush"
@@ -64,7 +70,8 @@ type Panel =
   | "profile"
   | "spatial"
   | "strokeEdit"
-  | "journey";
+  | "journey"
+  | "imageEdit";
 const modeItems: { mode: Mode; icon: IconName; label: string }[] = [
   { mode: "sketch", icon: "sketch", label: "Sketch" },
   { mode: "draw", icon: "paint", label: "Paint" },
@@ -102,6 +109,7 @@ const titles: Record<Panel, string> = {
   spatial: "3D ink",
   strokeEdit: "Stroke selection",
   journey: "Camera journey",
+  imageEdit: "Image editing",
 };
 const safeName = (name: string) =>
   name
@@ -161,6 +169,14 @@ export function App() {
   const [inkDepth, setInkDepth] = useState(2);
   const [pathDepth, setPathDepth] = useState(0);
   const [pickedStroke, setPickedStroke] = useState<string | null>(null);
+  const [imageTool, setImageTool] = useState<InputState["imageTool"]>("normal");
+  const [maskSize, setMaskSize] = useState(28);
+  const [imageSelection, setImageSelection] = useState<ImagePoint[] | null>(
+    null,
+  );
+  const [imageSection, setImageSection] = useState<
+    "crop" | "mask" | "select" | "warp" | "adjust" | "layers"
+  >("crop");
   const [reliefDepth, setReliefDepth] = useState(0.35);
   const [journeySeconds, setJourneySeconds] = useState(3);
   const [playing, setPlaying] = useState(false);
@@ -219,7 +235,15 @@ export function App() {
   const modelFile = useRef<HTMLInputElement>(null),
     backupFile = useRef<HTMLInputElement>(null);
   const object = project.objects.find((o) => o.id === selected),
-    currentLayer = object?.layers.find((l) => l.id === activeLayer);
+    currentLayer = object?.layers.find((l) => l.id === activeLayer),
+    imageEdit = object?.image?.edit,
+    imageCrop = imageEdit?.crop ?? [0, 0, 1, 1],
+    cropMargins = {
+      left: imageCrop[0],
+      top: imageCrop[1],
+      right: 1 - imageCrop[0] - imageCrop[2],
+      bottom: 1 - imageCrop[1] - imageCrop[3],
+    };
   const input = useRef<InputState>({
     mode,
     selected,
@@ -237,6 +261,9 @@ export function App() {
     inkDepth,
     pathDepth,
     pickedStroke,
+    imageTool,
+    maskSize,
+    imageSelection,
   });
   input.current = {
     mode,
@@ -261,6 +288,9 @@ export function App() {
     inkDepth,
     pathDepth,
     pickedStroke,
+    imageTool,
+    maskSize,
+    imageSelection,
   };
   function notify(message: string) {
     setToast(message);
@@ -335,6 +365,8 @@ export function App() {
   }
   function choose(o: Model) {
     view.current?.cancelPath();
+    setImageTool("normal");
+    setImageSelection(null);
     setPickedStroke(null);
     setSpatialTool("normal");
     view.current?.cancelGuide();
@@ -411,8 +443,179 @@ export function App() {
       ),
     }));
   }
+  function updateImageEdit(
+    oid: string,
+    fn: (
+      edit: NonNullable<Model["image"]>["edit"],
+    ) => NonNullable<Model["image"]>["edit"],
+  ) {
+    return updateObject(oid, (o) =>
+      o.image ? { ...o, image: { ...o.image, edit: fn(o.image.edit) } } : o,
+    );
+  }
+  function appendImageMask(oid: string, marks: ImageMaskMark[]) {
+    return updateImageEdit(oid, (e) => ({
+      ...e,
+      mask: [...(e?.mask ?? []), ...marks].slice(-20000),
+    }));
+  }
+  function applyWarp(
+    oid: string,
+    warp: [ImagePoint, ImagePoint, ImagePoint, ImagePoint],
+  ) {
+    return updateImageEdit(oid, (e) => ({ ...e, warp }));
+  }
+  function setCropMargin(
+    which: "left" | "top" | "right" | "bottom",
+    value: number,
+  ) {
+    if (!object?.image) return;
+    const c = object.image.edit?.crop ?? [0, 0, 1, 1],
+      margins = {
+        left: c[0],
+        top: c[1],
+        right: 1 - c[0] - c[2],
+        bottom: 1 - c[1] - c[3],
+      };
+    margins[which] = Math.max(0, Math.min(0.9, value));
+    if (margins.left + margins.right > 0.95) {
+      if (which === "left") margins.right = 0.95 - margins.left;
+      else if (which === "right") margins.left = 0.95 - margins.right;
+    }
+    if (margins.top + margins.bottom > 0.95) {
+      if (which === "top") margins.bottom = 0.95 - margins.top;
+      else if (which === "bottom") margins.top = 0.95 - margins.bottom;
+    }
+    const crop: [number, number, number, number] = [
+      margins.left,
+      margins.top,
+      1 - margins.left - margins.right,
+      1 - margins.top - margins.bottom,
+    ];
+    updateObject(object.id, (o) =>
+      o.image
+        ? {
+            ...o,
+            scale: [
+              o.scale[0] * (crop[2] / c[2]),
+              o.scale[1] * (crop[3] / c[3]),
+              o.scale[2],
+            ],
+            image: { ...o.image, edit: { ...o.image.edit, crop } },
+          }
+        : o,
+    );
+  }
+  function resetCrop() {
+    if (!object?.image) return;
+    const c = object.image.edit?.crop ?? [0, 0, 1, 1];
+    updateObject(object.id, (o) =>
+      o.image
+        ? {
+            ...o,
+            scale: [o.scale[0] / c[2], o.scale[1] / c[3], o.scale[2]],
+            image: {
+              ...o.image,
+              edit: { ...o.image.edit, crop: [0, 0, 1, 1], straighten: 0 },
+            },
+          }
+        : o,
+    );
+  }
+  function resetImageEdits() {
+    if (!object?.image) return;
+    const c = object.image.edit?.crop ?? [0, 0, 1, 1];
+    updateObject(object.id, (o) =>
+      o.image
+        ? {
+            ...o,
+            scale: [o.scale[0] / c[2], o.scale[1] / c[3], o.scale[2]],
+            image: { ...o.image, edit: undefined },
+          }
+        : o,
+    );
+    setImageSelection(null);
+    setImageTool("normal");
+  }
+  function addAdjustment(kind: AdjustmentKind) {
+    if (!object?.image) return;
+    const next: ImageAdjustment = {
+      id: id(),
+      kind,
+      value: adjustmentDefault(kind),
+      enabled: true,
+    };
+    updateImageEdit(object.id, (e) => ({
+      ...e,
+      adjustments: [...(e?.adjustments ?? []), next],
+    }));
+  }
+  function updateAdjustment(
+    aid: string,
+    fn: (a: ImageAdjustment) => ImageAdjustment,
+  ) {
+    if (!object?.image) return;
+    updateImageEdit(object.id, (e) => ({
+      ...e,
+      adjustments: (e?.adjustments ?? []).map((a) =>
+        a.id === aid ? fn(a) : a,
+      ),
+    }));
+  }
+  function removeAdjustment(aid: string) {
+    if (!object?.image) return;
+    updateImageEdit(object.id, (e) => ({
+      ...e,
+      adjustments: (e?.adjustments ?? []).filter((a) => a.id !== aid),
+    }));
+  }
+  function separateSelection() {
+    const source = history.current.objects.find((o) => o.id === selected),
+      selection = imageSelection;
+    if (!source?.image || !selection || selection.length < 3) return;
+    const edit = source.image.edit ?? {},
+      original: Model = {
+        ...source,
+        image: {
+          ...source.image,
+          edit: { ...edit, holes: [...(edit.holes ?? []), selection] },
+        },
+      },
+      copy: Model = {
+        ...source,
+        id: id(),
+        name: (source.name + " selection").slice(0, 100),
+        layers: source.layers.map((l) => ({
+          ...l,
+          id: id(),
+          dabs: l.dabs.map((d) => ({ ...d })),
+        })),
+        image: {
+          ...source.image,
+          edit: { ...edit, clip: selection },
+        },
+      },
+      p = history.current;
+    if (
+      commit({
+        ...p,
+        objects: p.objects
+          .map((o) => (o.id === source.id ? original : o))
+          .concat(copy),
+      })
+    ) {
+      setImageSelection(null);
+      choose(copy);
+      setMode("shape");
+      setTransformTool("move");
+      setPanel("transform");
+      notify("Selection separated. Drag it to position it in space.");
+    }
+  }
   function resetView(p: Project) {
     view.current?.cancelPath();
+    setImageTool("normal");
+    setImageSelection(null);
     view.current?.stopJourney();
     setPlaying(false);
     setSpatialTool("normal");
@@ -463,6 +666,9 @@ export function App() {
             ...history.current,
             objects: [...history.current.objects, o],
           }),
+        appendImageMask,
+        (_oid, points) => setImageSelection(points),
+        applyWarp,
         (oid, values) => updateObject(oid, (o) => ({ ...o, ...values })),
       );
       view.current = v;
@@ -587,6 +793,8 @@ export function App() {
   ]);
   async function openGallery() {
     if (!canLeavePath()) return;
+    setImageTool("normal");
+    setImageSelection(null);
     setPlaying(false);
     view.current?.cancelInteraction();
     setPanel(null);
@@ -734,6 +942,8 @@ export function App() {
   }
   function changeMode(m: Mode) {
     if (!canLeavePath()) return;
+    setImageTool("normal");
+    setImageSelection(null);
     view.current?.cancelPath();
     setSpatialTool("normal");
     setPickedStroke(null);
@@ -1345,6 +1555,21 @@ export function App() {
                     : spatialTool === "path"
                       ? "3D path"
                       : "Select"}
+                </button>
+              )}
+              {imageTool !== "normal" && object?.image && (
+                <button
+                  class="image-tool-active"
+                  aria-label="Image edit controls"
+                  onClick={() => setPanel("imageEdit")}
+                >
+                  {imageTool === "maskHide"
+                    ? "Mask −"
+                    : imageTool === "maskReveal"
+                      ? "Mask +"
+                      : imageTool === "lasso"
+                        ? "Lasso"
+                        : "Warp"}
                 </button>
               )}
               {mode === "view" && (
@@ -2039,6 +2264,423 @@ export function App() {
                   ))}
                 </>
               )}
+              {panel === "imageEdit" && object?.image && (
+                <>
+                  <div
+                    class="image-tabs"
+                    role="tablist"
+                    aria-label="Image editing tools"
+                  >
+                    {(
+                      [
+                        ["crop", "Crop"],
+                        ["mask", "Mask"],
+                        ["select", "Select"],
+                        ["warp", "Warp"],
+                        ["adjust", "Adjust"],
+                        ["layers", "Layers"],
+                      ] as const
+                    ).map(([section, label]) => (
+                      <button
+                        key={section}
+                        role="tab"
+                        aria-selected={imageSection === section}
+                        class={imageSection === section ? "active" : ""}
+                        onClick={() => setImageSection(section)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {imageSection === "crop" && (
+                    <>
+                      <p class="muted">
+                        Crop and straighten are non-destructive. The original
+                        image stays embedded in the project.
+                      </p>
+                      <Range
+                        title="Crop left"
+                        min={0}
+                        max={0.9}
+                        step={0.01}
+                        value={cropMargins.left}
+                        change={(v) => setCropMargin("left", v)}
+                      />
+                      <Range
+                        title="Crop right"
+                        min={0}
+                        max={0.9}
+                        step={0.01}
+                        value={cropMargins.right}
+                        change={(v) => setCropMargin("right", v)}
+                      />
+                      <Range
+                        title="Crop top"
+                        min={0}
+                        max={0.9}
+                        step={0.01}
+                        value={cropMargins.top}
+                        change={(v) => setCropMargin("top", v)}
+                      />
+                      <Range
+                        title="Crop bottom"
+                        min={0}
+                        max={0.9}
+                        step={0.01}
+                        value={cropMargins.bottom}
+                        change={(v) => setCropMargin("bottom", v)}
+                      />
+                      <Range
+                        title="Straighten"
+                        min={-45}
+                        max={45}
+                        step={0.5}
+                        value={imageEdit?.straighten ?? 0}
+                        change={(v) =>
+                          updateImageEdit(object.id, (e) => ({
+                            ...e,
+                            straighten: v,
+                          }))
+                        }
+                      />
+                      <Action icon="rotate" onClick={resetCrop}>
+                        Reset crop
+                      </Action>
+                    </>
+                  )}
+                  {imageSection === "mask" && (
+                    <>
+                      <p class="muted">
+                        Hide or reveal the source image without deleting pixels.
+                        Paint layers remain untouched.
+                      </p>
+                      <Range
+                        title="Mask brush size"
+                        min={6}
+                        max={96}
+                        step={1}
+                        value={maskSize}
+                        change={setMaskSize}
+                      />
+                      <div class="action-grid">
+                        <Action
+                          icon="erase"
+                          primary
+                          onClick={() => {
+                            setImageTool("maskHide");
+                            setPanel(null);
+                          }}
+                        >
+                          Hide brush
+                        </Action>
+                        <Action
+                          icon="brush"
+                          onClick={() => {
+                            setImageTool("maskReveal");
+                            setPanel(null);
+                          }}
+                        >
+                          Reveal brush
+                        </Action>
+                        <Action
+                          icon="trash"
+                          disabled={!imageEdit?.mask?.length}
+                          onClick={() =>
+                            updateImageEdit(object.id, (e) => ({
+                              ...e,
+                              mask: [],
+                            }))
+                          }
+                        >
+                          Clear mask
+                        </Action>
+                      </div>
+                    </>
+                  )}
+                  {imageSection === "select" && (
+                    <>
+                      <p class="muted">
+                        Draw a lasso around part of the image, then separate
+                        that region into its own movable spatial layer.
+                      </p>
+                      <div class="action-grid">
+                        <Action
+                          icon="target"
+                          primary
+                          onClick={() => {
+                            setImageSelection(null);
+                            setImageTool("lasso");
+                            setPanel(null);
+                          }}
+                        >
+                          Draw lasso
+                        </Action>
+                        <Action
+                          icon="copy"
+                          disabled={
+                            !imageSelection || imageSelection.length < 3
+                          }
+                          onClick={separateSelection}
+                        >
+                          Separate selection
+                        </Action>
+                        <Action
+                          icon="close"
+                          disabled={!imageSelection}
+                          onClick={() => setImageSelection(null)}
+                        >
+                          Clear selection
+                        </Action>
+                        <Action
+                          icon="rotate"
+                          disabled={
+                            !imageEdit?.holes?.length && !imageEdit?.clip
+                          }
+                          onClick={() =>
+                            updateImageEdit(object.id, (e) => ({
+                              ...e,
+                              clip: undefined,
+                              holes: [],
+                            }))
+                          }
+                        >
+                          Restore cut regions
+                        </Action>
+                      </div>
+                    </>
+                  )}
+                  {imageSection === "warp" && (
+                    <>
+                      <p class="muted">
+                        Drag the four corner handles directly on the artwork for
+                        perspective correction or free distortion.
+                      </p>
+                      <div class="action-grid">
+                        <Action
+                          icon="move"
+                          primary
+                          onClick={() => {
+                            setImageTool("warp");
+                            setPanel(null);
+                          }}
+                        >
+                          Edit corners
+                        </Action>
+                        <Action
+                          icon="arrowLeft"
+                          onClick={() =>
+                            updateImageEdit(object.id, (e) => ({
+                              ...e,
+                              warp: [
+                                [0.08, 0.94],
+                                [1, 1],
+                                [1, 0],
+                                [0.08, 0.06],
+                              ],
+                            }))
+                          }
+                        >
+                          Perspective left
+                        </Action>
+                        <Action
+                          icon="arrowRight"
+                          onClick={() =>
+                            updateImageEdit(object.id, (e) => ({
+                              ...e,
+                              warp: [
+                                [0, 1],
+                                [0.92, 0.94],
+                                [0.92, 0.06],
+                                [0, 0],
+                              ],
+                            }))
+                          }
+                        >
+                          Perspective right
+                        </Action>
+                        <Action
+                          icon="rotate"
+                          disabled={!imageEdit?.warp}
+                          onClick={() =>
+                            updateImageEdit(object.id, (e) => ({
+                              ...e,
+                              warp: undefined,
+                            }))
+                          }
+                        >
+                          Reset warp
+                        </Action>
+                      </div>
+                    </>
+                  )}
+                  {imageSection === "adjust" && (
+                    <>
+                      <p class="muted">
+                        Adjustments are applied as an editable stack from top to
+                        bottom. Disable or remove any step without changing the
+                        source.
+                      </p>
+                      <div class="adjustment-add">
+                        {(
+                          [
+                            "brightness",
+                            "contrast",
+                            "saturation",
+                            "hue",
+                            "blur",
+                            "grayscale",
+                            "sepia",
+                          ] as AdjustmentKind[]
+                        ).map((kind) => (
+                          <button
+                            key={kind}
+                            onClick={() => addAdjustment(kind)}
+                          >
+                            + {kind[0].toUpperCase() + kind.slice(1)}
+                          </button>
+                        ))}
+                      </div>
+                      <div class="adjustment-stack">
+                        {(imageEdit?.adjustments ?? []).map((a, index) => {
+                          const [min, max, step] = adjustmentRange(a.kind);
+                          return (
+                            <div class="adjustment-card" key={a.id}>
+                              <div class="adjustment-head">
+                                <strong>
+                                  {index + 1}.{" "}
+                                  {a.kind[0].toUpperCase() + a.kind.slice(1)}
+                                </strong>
+                                <div>
+                                  <button
+                                    class={a.enabled ? "active" : ""}
+                                    aria-label={
+                                      (a.enabled ? "Disable " : "Enable ") +
+                                      a.kind
+                                    }
+                                    onClick={() =>
+                                      updateAdjustment(a.id, (x) => ({
+                                        ...x,
+                                        enabled: !x.enabled,
+                                      }))
+                                    }
+                                  >
+                                    {a.enabled ? "On" : "Off"}
+                                  </button>
+                                  <IconButton
+                                    icon="trash"
+                                    label={"Remove " + a.kind}
+                                    onClick={() => removeAdjustment(a.id)}
+                                  />
+                                </div>
+                              </div>
+                              <Range
+                                title={
+                                  a.kind[0].toUpperCase() +
+                                  a.kind.slice(1) +
+                                  " amount"
+                                }
+                                min={min}
+                                max={max}
+                                step={step}
+                                value={a.value}
+                                change={(value) =>
+                                  updateAdjustment(a.id, (x) => ({
+                                    ...x,
+                                    value,
+                                  }))
+                                }
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <Action
+                        icon="trash"
+                        disabled={!imageEdit?.adjustments?.length}
+                        onClick={() =>
+                          updateImageEdit(object.id, (e) => ({
+                            ...e,
+                            adjustments: [],
+                          }))
+                        }
+                      >
+                        Clear adjustments
+                      </Action>
+                    </>
+                  )}
+                  {imageSection === "layers" && (
+                    <>
+                      <Range
+                        title="Image opacity"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={imageEdit?.opacity ?? 1}
+                        change={(opacity) =>
+                          updateImageEdit(object.id, (e) => ({ ...e, opacity }))
+                        }
+                      />
+                      {currentLayer && (
+                        <>
+                          <Range
+                            title="Paint layer opacity"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={currentLayer.opacity}
+                            change={(opacity) =>
+                              updateLayer(currentLayer.id, (l) => ({
+                                ...l,
+                                opacity,
+                              }))
+                            }
+                          />
+                          <div
+                            class="blend-picker"
+                            role="group"
+                            aria-label="Paint layer blend mode"
+                          >
+                            {(
+                              [
+                                "normal",
+                                "multiply",
+                                "screen",
+                                "overlay",
+                                "soft-light",
+                              ] as BlendMode[]
+                            ).map((blend) => (
+                              <button
+                                key={blend}
+                                class={
+                                  (currentLayer.blend ?? "normal") === blend
+                                    ? "active"
+                                    : ""
+                                }
+                                aria-pressed={
+                                  (currentLayer.blend ?? "normal") === blend
+                                }
+                                onClick={() =>
+                                  updateLayer(currentLayer.id, (l) => ({
+                                    ...l,
+                                    blend,
+                                  }))
+                                }
+                              >
+                                {blend === "soft-light"
+                                  ? "Soft light"
+                                  : blend[0].toUpperCase() + blend.slice(1)}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </>
+                  )}
+                  <Action icon="rotate" onClick={resetImageEdits}>
+                    Reset all image edits
+                  </Action>
+                </>
+              )}
               {panel === "objects" && (
                 <>
                   <div class="action-grid">
@@ -2118,6 +2760,16 @@ export function App() {
                       )}
                       {object.image && (
                         <>
+                          <Action
+                            icon="image"
+                            primary
+                            onClick={() => {
+                              setImageSection("crop");
+                              setPanel("imageEdit");
+                            }}
+                          >
+                            Edit imported image
+                          </Action>
                           <Range
                             title="Relief depth"
                             min={0.05}
@@ -2245,6 +2897,43 @@ export function App() {
                           }))
                         }
                       />
+                      <div
+                        class="blend-picker"
+                        role="group"
+                        aria-label="Layer blend mode"
+                      >
+                        {(
+                          [
+                            "normal",
+                            "multiply",
+                            "screen",
+                            "overlay",
+                            "soft-light",
+                          ] as BlendMode[]
+                        ).map((blend) => (
+                          <button
+                            key={blend}
+                            class={
+                              (currentLayer.blend ?? "normal") === blend
+                                ? "active"
+                                : ""
+                            }
+                            aria-pressed={
+                              (currentLayer.blend ?? "normal") === blend
+                            }
+                            onClick={() =>
+                              updateLayer(currentLayer.id, (l) => ({
+                                ...l,
+                                blend,
+                              }))
+                            }
+                          >
+                            {blend === "soft-light"
+                              ? "Soft light"
+                              : blend[0].toUpperCase() + blend.slice(1)}
+                          </button>
+                        ))}
+                      </div>
                       <div class="action-grid">
                         <Action
                           icon="up"

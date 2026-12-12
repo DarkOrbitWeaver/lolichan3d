@@ -1,3 +1,4 @@
+import { renderEditedImage, applyImageStructureMask } from "./image-edit";
 import * as T from "three";
 import type { Dab, Model, Shape } from "../core/document";
 export const RES = 1024;
@@ -140,7 +141,14 @@ export class PaintSurface {
     c.preview.push(d);
     this.dirty = true;
   }
-  compose(o: Model) {
+  previewMask(o: Model, marks: import("../core/document").ImageMaskMark[]) {
+    this.dirty = true;
+    this.compose(o, marks);
+  }
+  compose(
+    o: Model,
+    previewMask: import("../core/document").ImageMaskMark[] = [],
+  ) {
     if (!this.dirty) return;
     this.dirty = false;
     const ctx = this.canvas.getContext("2d")!;
@@ -151,15 +159,21 @@ export class PaintSurface {
       ctx.fillStyle = o.color;
       ctx.fillRect(0, 0, RES, RES);
     }
-    if (this.image) ctx.drawImage(this.image, 0, 0, RES, RES);
+    if (this.image)
+      renderEditedImage(ctx, this.image, o.image?.edit, RES, previewMask);
     for (const l of o.layers) {
       const c = this.layers.get(l.id);
       if (l.visible && c) {
         ctx.globalAlpha = l.opacity;
+        ctx.globalCompositeOperation = (
+          l.blend && l.blend !== "normal" ? l.blend : "source-over"
+        ) as GlobalCompositeOperation;
         ctx.drawImage(c.canvas, 0, 0);
       }
     }
+    if (o.image) applyImageStructureMask(ctx, o.image.edit, RES);
     ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
     this.texture.needsUpdate = true;
   }
   dispose() {

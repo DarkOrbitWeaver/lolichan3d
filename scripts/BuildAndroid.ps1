@@ -1,6 +1,6 @@
 # Project-local Android build; the installed toolchain and caches are deliberately retained.
 [CmdletBinding()]
-param([switch]$Install,[switch]$SkipWeb)
+param([switch]$Install,[switch]$SkipWeb,[switch]$Release)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $portable = Join-Path $root '.tools\android-build'
@@ -53,15 +53,17 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Web build failed.' }
     }
     if (!(Test-Path 'dist/index.html')) { throw 'Missing compiled web assets.' }
-    & $gradle -p android :app:assembleDebug --no-daemon --max-workers=2 --console=plain
+    if ($Release -and !(Test-Path '.tools/android-signing/debug.keystore')) { throw 'Existing local signing key required for compatible release.' }
+    $task=if($Release){':app:assembleRelease'}else{':app:assembleDebug'}
+    & $gradle -p android $task --no-daemon --max-workers=2 --console=plain
     if ($LASTEXITCODE -ne 0) { throw 'Android build failed.' }
-    $apk='android/app/build/outputs/apk/debug/app-debug.apk'
+    $apk=if($Release){'android/app/build/outputs/apk/release/app-release.apk'}else{'android/app/build/outputs/apk/debug/app-debug.apk'}
     $signer=Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\apksigner.bat'
     & $signer verify --verbose $apk
     if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
     $version=(Get-Content package.json -Raw | ConvertFrom-Json).version
     New-Item -ItemType Directory -Force release | Out-Null
-    $output="release/Lolichan3D-$version-debug.apk"
+    $output=if($Release){"release/Lolichan3D-$version.apk"}else{"release/Lolichan3D-$version-debug.apk"}
     Copy-Item -LiteralPath $apk -Destination $output -Force
     $file=Get-Item -LiteralPath $output
     Write-Output "APK: $($file.FullName)"

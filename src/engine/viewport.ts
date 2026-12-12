@@ -1,5 +1,11 @@
 import * as T from "three";
 import { tubeStroke, interpolatePose } from "./spatial";
+import {
+  DEFAULT_WARP,
+  localWarpPosition,
+  normalizeWarpPoint,
+  warpGeometry,
+} from "./image-edit";
 import { geometry } from "./geometry";
 import { PaintSurface } from "./paint";
 import {
@@ -9,6 +15,8 @@ import {
   type Dab,
   type Model,
   type Project,
+  type ImageMaskMark,
+  type ImagePoint,
   type Vec3,
 } from "../core/document";
 import { shapePath, type DrawingTool, type Point } from "./stroke-path";
@@ -40,6 +48,9 @@ export interface InputState {
   inkDepth: number;
   pathDepth: number;
   pickedStroke: string | null;
+  imageTool: "normal" | "maskHide" | "maskReveal" | "lasso" | "warp";
+  maskSize: number;
+  imageSelection: ImagePoint[] | null;
 }
 type SurfaceMaterial = T.MeshStandardMaterial | T.MeshBasicMaterial;
 interface Entry {
@@ -103,6 +114,41 @@ export class Viewport {
   private inkPrevious: Point = [0, 0];
   private journey = 0;
   private journeyEnd: (() => void) | null = null;
+  private imageMask: { object: string; marks: ImageMaskMark[] } | null = null;
+  private lasso: { object: string; points: ImagePoint[] } | null = null;
+  private warpDrag: {
+    entry: Entry;
+    index: number;
+    warp: [ImagePoint, ImagePoint, ImagePoint, ImagePoint];
+    changed: boolean;
+  } | null = null;
+  private selectionOutline = new T.Line(
+    new T.BufferGeometry(),
+    new T.LineBasicMaterial({
+      color: 0x6d8dd0,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.95,
+    }),
+  );
+  private warpOutline = new T.LineLoop(
+    new T.BufferGeometry(),
+    new T.LineBasicMaterial({
+      color: 0x8ba7e5,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.9,
+    }),
+  );
+  private warpHandles = new T.Points(
+    new T.BufferGeometry(),
+    new T.PointsMaterial({
+      color: 0xb8c9f4,
+      size: 10,
+      sizeAttenuation: false,
+      depthTest: false,
+    }),
+  );
   private strokeOutline = new T.LineLoop(
     new T.BufferGeometry().setFromPoints([
       new T.Vector3(-1, -1, 0),
@@ -148,6 +194,12 @@ export class Viewport {
       dv: number,
     ) => void,
     private onInk: (o: Model) => boolean,
+    private onImageMask: (id: string, marks: ImageMaskMark[]) => boolean,
+    private onLasso: (id: string, points: ImagePoint[] | null) => void,
+    private onWarp: (
+      id: string,
+      warp: [ImagePoint, ImagePoint, ImagePoint, ImagePoint],
+    ) => boolean,
     private onTransform: (id: string, values: TransformValues) => boolean,
   ) {
     this.renderer = new T.WebGLRenderer({
@@ -164,8 +216,18 @@ export class Viewport {
     this.scene.add(key);
     this.grid = new T.GridHelper(20, 40, 0x95a3b2, 0xb7bdc6);
     this.grid.position.y = -1.05;
-    this.scene.add(this.grid, this.canvasOutline, this.strokeOutline);
+    this.scene.add(
+      this.grid,
+      this.canvasOutline,
+      this.strokeOutline,
+      this.selectionOutline,
+      this.warpOutline,
+      this.warpHandles,
+    );
     this.strokeOutline.visible = false;
+    this.selectionOutline.visible = false;
+    this.warpOutline.visible = false;
+    this.warpHandles.visible = false;
     this.canvasOutline.visible = false;
     this.resize = new ResizeObserver(() => {
       const w = canvas.clientWidth,
@@ -253,7 +315,8 @@ export class Viewport {
         if (
           e.model.geometry !== o.geometry ||
           e.model.shape !== o.shape ||
-          e.model.ink !== o.ink
+          e.model.ink !== o.ink ||
+          e.model.image?.edit?.warp !== o.image?.edit?.warp
         ) {
           const next = geometry(o);
           e.mesh.geometry.dispose();
@@ -297,6 +360,122 @@ export class Viewport {
     ctx.drawImage(this.canvas, (c.width - w) / 2, (c.height - h) / 2, w, h);
     return c.toDataURL("image/jpeg", 0.78);
   }
+  private copyOverlayTransform(target: T.Object3D, mesh: T.Object3D) {
+    target.position.copy(mesh.position);
+    target.quaternion.copy(mesh.quaternion);
+    target.scale.copy(mesh.scale);
+  }
+  private updateImageOverlays(selected: Entry | undefined) {
+    const s = this.state(),
+      image = selected?.model.image;
+    this.selectionOutline.visible = false;
+    this.warpOutline.visible = false;
+    this.warpHandles.visible = false;
+    if (!selected || !image || !selected.mesh.visible) return;
+    const selection = s.imageSelection;
+    if (selection?.length && selection.length >= 3) {
+      const points = selection.map(([u, v]) =>
+        localWarpPosition(image.edit, u, v),
+      );
+      points.push(points[0].clone());
+      this.selectionOutline.geometry.dispose();
+      this.selectionOutline.geometry = new T.BufferGeometry().setFromPoints(
+        points,
+      );
+      this.copyOverlayTransform(this.selectionOutline, selected.mesh);
+      this.selectionOutline.visible = true;
+    }
+    if (s.imageTool === "warp") {
+      const corners: [
+        [number, number],
+        [number, number],
+        [number, number],
+        [number, number],
+      ] = [
+        [0, 1],
+        [1, 1],
+        [1, 0],
+        [0, 0],
+      ];
+      const points = corners.map(([u, v]) =>
+        localWarpPosition(image.edit, u, v),
+      );
+      this.warpOutline.geometry.dispose();
+      this.warpOutline.geometry = new T.BufferGeometry().setFromPoints(points);
+      this.warpHandles.geometry.dispose();
+      this.warpHandles.geometry = new T.BufferGeometry().setFromPoints(points);
+      this.copyOverlayTransform(this.warpOutline, selected.mesh);
+      this.copyOverlayTransform(this.warpHandles, selected.mesh);
+      this.warpOutline.visible = this.warpHandles.visible = true;
+    }
+  }
+  private warpScreen(entry: Entry, index: number): Point {
+    const corners: [
+        [number, number],
+        [number, number],
+        [number, number],
+        [number, number],
+      ] = [
+        [0, 1],
+        [1, 1],
+        [1, 0],
+        [0, 0],
+      ],
+      p = localWarpPosition(entry.model.image?.edit, ...corners[index]).clone();
+    entry.mesh.localToWorld(p);
+    p.project(this.camera);
+    const r = this.canvas.getBoundingClientRect();
+    return [
+      r.left + ((p.x + 1) * r.width) / 2,
+      r.top + ((1 - p.y) * r.height) / 2,
+    ];
+  }
+  private maskAt(p: Point) {
+    const m = this.imageMask,
+      s = this.state();
+    if (!m) return;
+    const e = this.entries.get(m.object),
+      h = this.hit(...p, m.object);
+    if (!e || !h?.uv) return;
+    const span =
+        2 * h.distance * Math.tan(T.MathUtils.degToRad(this.camera.fov / 2)),
+      radius = T.MathUtils.clamp(
+        (s.maskSize * span) /
+          (4 * Math.max(1, this.canvas.clientHeight) * e.model.scale[1]),
+        0.001,
+        0.25,
+      );
+    const mark: ImageMaskMark = {
+      u: T.MathUtils.clamp(h.uv.x, 0, 1),
+      v: T.MathUtils.clamp(h.uv.y, 0, 1),
+      size: radius,
+      opacity: 1,
+      reveal: s.imageTool === "maskReveal",
+    };
+    const last = m.marks[m.marks.length - 1];
+    if (last && Math.hypot(last.u - mark.u, last.v - mark.v) < radius * 0.22)
+      return;
+    m.marks.push(mark);
+    if (m.marks.length > 2000) m.marks.shift();
+    e.paint.previewMask(e.model, m.marks);
+    this.invalidate();
+  }
+  private lassoAt(p: Point) {
+    const l = this.lasso;
+    if (!l) return;
+    const h = this.hit(...p, l.object);
+    if (!h?.uv) return;
+    const next: ImagePoint = [
+        T.MathUtils.clamp(h.uv.x, 0, 1),
+        T.MathUtils.clamp(h.uv.y, 0, 1),
+      ],
+      last = l.points[l.points.length - 1];
+    if (last && Math.hypot(last[0] - next[0], last[1] - next[1]) < 0.006)
+      return;
+    l.points.push(next);
+    this.onLasso(l.object, l.points.slice());
+    this.invalidate();
+  }
   private renderFrame() {
     const s = this.state();
     const ratio = Math.min(devicePixelRatio, s.eco ? 1 : 1.75);
@@ -305,6 +484,7 @@ export class Viewport {
     this.scene.background = new T.Color(s.paper ? "#f4f3ef" : "#222833");
     this.grid.visible = s.grid;
     const selected = this.entries.get(s.selected);
+    this.updateImageOverlays(selected);
     this.canvasOutline.visible =
       !!selected &&
       selected.model.shape === "sketch" &&
@@ -816,6 +996,55 @@ export class Viewport {
     this.pointer = e.pointerId;
     this.start = this.last = this.filtered = p;
     const s = this.state();
+    const imageEntry = this.entries.get(s.selected);
+    if (imageEntry?.model.image && s.imageTool !== "normal") {
+      if (s.imageTool === "maskHide" || s.imageTool === "maskReveal") {
+        this.imageMask = { object: s.selected, marks: [] };
+        this.maskAt(p);
+        return;
+      }
+      if (s.imageTool === "lasso") {
+        const h = this.hit(...p, s.selected);
+        if (!h?.uv) {
+          this.onStatus("Touch the image to start a selection.");
+          return;
+        }
+        this.lasso = { object: s.selected, points: [] };
+        this.onLasso(s.selected, []);
+        this.lassoAt(p);
+        return;
+      }
+      if (s.imageTool === "warp") {
+        let best = -1,
+          distance = Infinity;
+        for (let n = 0; n < 4; n++) {
+          const q = this.warpScreen(imageEntry, n),
+            d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+          if (d < distance) {
+            distance = d;
+            best = n;
+          }
+        }
+        const hitRadius = s.assist ? 52 : 42;
+        if (best < 0 || distance > hitRadius) {
+          this.onStatus("Drag one of the four corner handles.");
+          return;
+        }
+        const base = imageEntry.model.image.edit?.warp ?? DEFAULT_WARP;
+        this.warpDrag = {
+          entry: imageEntry,
+          index: best,
+          warp: base.map((p) => [p[0], p[1]]) as [
+            ImagePoint,
+            ImagePoint,
+            ImagePoint,
+            ImagePoint,
+          ],
+          changed: false,
+        };
+        return;
+      }
+    }
     if (s.mode === "view") return;
     if (s.mode === "sketch" && s.spatialTool === "path") return;
     if (s.mode === "sketch" && s.spatialTool === "ink") {
@@ -932,6 +1161,36 @@ export class Viewport {
         );
       return;
     }
+    if (this.imageMask) {
+      this.maskAt(p);
+      return;
+    }
+    if (this.lasso) {
+      this.lassoAt(p);
+      return;
+    }
+    if (this.warpDrag) {
+      const w = this.warpDrag,
+        e = w.entry;
+      this.setupRay(...p);
+      const normal = new T.Vector3(0, 0, 1).applyQuaternion(e.mesh.quaternion),
+        plane = new T.Plane().setFromNormalAndCoplanarPoint(
+          normal,
+          e.mesh.position,
+        ),
+        world = this.ray.ray.intersectPlane(plane, new T.Vector3());
+      if (world) {
+        const local = e.mesh.worldToLocal(world.clone());
+        w.warp[w.index] = normalizeWarpPoint(local);
+        w.changed = true;
+        const next = warpGeometry({ warp: w.warp });
+        e.mesh.geometry.dispose();
+        e.mesh.geometry = next;
+        e.mesh.updateMatrixWorld(true);
+        this.invalidate();
+      }
+      return;
+    }
     if (this.inkPoints) {
       if (
         Math.hypot(p[0] - this.inkPrevious[0], p[1] - this.inkPrevious[1]) >= 2
@@ -1001,6 +1260,42 @@ export class Viewport {
   };
   private finish(commit: boolean) {
     this.canvas.parentElement?.classList.remove("precision-drawing");
+    const mask = this.imageMask;
+    this.imageMask = null;
+    if (mask) {
+      const e = this.entries.get(mask.object),
+        accepted = !!(
+          commit &&
+          mask.marks.length &&
+          this.onImageMask(mask.object, mask.marks)
+        );
+      if (e && !accepted) e.paint.rebuild(e.model);
+      this.invalidate();
+    }
+    const lasso = this.lasso;
+    this.lasso = null;
+    if (lasso) {
+      if (commit && lasso.points.length >= 3)
+        this.onLasso(lasso.object, lasso.points.slice());
+      else this.onLasso(lasso.object, null);
+      this.invalidate();
+    }
+    const warp = this.warpDrag;
+    this.warpDrag = null;
+    if (warp) {
+      const accepted = !!(
+        commit &&
+        warp.changed &&
+        this.onWarp(warp.entry.model.id, warp.warp)
+      );
+      if (!accepted) {
+        warp.entry.mesh.geometry.dispose();
+        warp.entry.mesh.geometry = geometry(warp.entry.model);
+      }
+      warp.entry.mesh.updateMatrixWorld(true);
+      this.invalidate();
+    }
+
     this.strokeMove = null;
     const ink = this.inkPoints;
     this.inkPoints = null;
@@ -1081,6 +1376,20 @@ export class Viewport {
     const t = this.strokeTarget,
       b = this.strokeBrush,
       p: Point = [e.clientX, e.clientY];
+    if (this.imageMask) {
+      this.maskAt(p);
+      this.finish(true);
+      return;
+    }
+    if (this.lasso) {
+      this.lassoAt(p);
+      this.finish(true);
+      return;
+    }
+    if (this.warpDrag) {
+      this.finish(true);
+      return;
+    }
     if (
       this.state().mode === "sketch" &&
       this.state().spatialTool === "path" &&
@@ -1150,6 +1459,12 @@ export class Viewport {
     this.cancelPath();
     this.strokeOutline.geometry.dispose();
     this.strokeOutline.material.dispose();
+    this.selectionOutline.geometry.dispose();
+    this.selectionOutline.material.dispose();
+    this.warpOutline.geometry.dispose();
+    this.warpOutline.material.dispose();
+    this.warpHandles.geometry.dispose();
+    (this.warpHandles.material as T.Material).dispose();
     this.resize.disconnect();
     cancelAnimationFrame(this.raf);
     this.canvas.removeEventListener("pointerdown", this.down);

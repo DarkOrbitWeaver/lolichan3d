@@ -85,12 +85,9 @@ export function About() {
       <section class="about-block">
         <h3>Developer</h3>
         <div class="about-developer">
-          <img src="./brand/publisher.webp" alt="DarkOrbitWeaver" />
+          <img src="./brand/developer-avatar.webp" alt="" />
           <strong>DarkOrbitWeaver</strong>
         </div>
-        <p>
-          Made for creative freedom. Offline, independent and built for touch.
-        </p>
       </section>
       <section class="about-block">
         <h3>Contributors</h3>
