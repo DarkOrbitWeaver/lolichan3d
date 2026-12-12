@@ -1830,13 +1830,15 @@ h3 {
 
 .brand-mark {
   overflow: hidden;
-  background: #000;
+  background: transparent;
+  border-radius: 12px;
 }
 .brand-mark img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
+  transform: scale(1.02);
 }
 
 /* Quiet credits and voluntary support; never an editor or startup modal. */

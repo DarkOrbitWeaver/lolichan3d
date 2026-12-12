@@ -3,7 +3,7 @@ export function LaunchBrand() {
   return (
     <div class="brand-launch" role="status" aria-label="Opening Lolichan3D">
       <div class="brand-launch-center">
-        <img src="./brand/launch-mark.svg" alt="" width="256" height="256" />
+        <img src="./brand/app-icon.webp" alt="" width="256" height="256" />
         <div class="brand-launch-title">
           Lolichan<em>3D</em>
         </div>

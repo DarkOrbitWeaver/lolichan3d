@@ -76,7 +76,7 @@ export function About() {
   return (
     <div class="about-page">
       <div class="about-hero">
-        <img src="./brand/launch-mark.svg" width="100" height="100" alt="" />
+        <img src="./brand/app-icon.webp" width="100" height="100" alt="" />
         <h2>
           Lolichan<span>3D</span>
         </h2>

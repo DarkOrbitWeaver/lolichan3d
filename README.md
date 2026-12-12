@@ -43,14 +43,6 @@ The app saves artwork locally. Use **Project library → Export current artwork 
 
 The bundled Android app requests no Internet permission. Native checksummed storage retains three recent revisions; interrupted strokes can be recovered when journaled data is available. You can open earlier versions as separate copies. Keep external backups for protection against uninstalling, clearing app data or losing your device. See [recovery and storage](docs/RELIABILITY.md) for details and limits.
 
-## Credits
-
-Developed by **DarkOrbitWeaver**. Special thanks to **Moreno lkfat**.
-
-[♡ Support the project on Ko-fi](https://ko-fi.com/darkorbitweaver) — entirely optional.
-
-The in-app About screen is available from the project library. [Launch preview](docs/media/release-launch.png) · [About preview](docs/media/release-about.png)
-
 ## Development
 
 Built with TypeScript, Preact, Three.js and a lightweight Android WebView shell.
@@ -70,5 +62,3 @@ Requires Node.js 22.12+; the production website is in `dist/`. For Android, use 
 ## Status
 
 Lolichan3D is under active development. Current versions are signed debug test builds, not production-qualified releases. Spatial sketching uses editable paint marks on movable planes and solid 3D ink paths. Image-to-geometry conversion creates textured reliefs, not full semantic 3D reconstruction. Advanced vector brush editing, seam-aware painting, sculpting and topology editing are still planned. Full physical-device accessibility and low-end performance validation remain outstanding.
-
-<p align="center"><img src="public/brand/publisher.webp" width="180" alt="DarkOrbitWeaver"></p>
